@@ -1,3 +1,14 @@
+/*******************************************************************************
+ * Copyright (c) 2026 @@COPYRIGHT-HOLDER@@.
+ * This program and the accompanying materials
+ * are made available under the terms of the Eclipse Public License 2.0
+ * which is available at https://www.eclipse.org/legal/epl-2.0/
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ *
+ * Contributors:
+ *     Jörn Guy Süß - initial API and implementation
+ ******************************************************************************/
 /**
  * The configuration of the three FHIR model types as plain Java: reading from and writing to
  * Epsilon {@code StringProperties}, and validation. Deliberately free of SWT and JFace so it is
