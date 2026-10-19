@@ -1,0 +1,206 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "http://example.org/StructureDefinition/Medication",
+  "version": "0.1.0",
+  "name": "Medication",
+  "title": "Medication Order",
+  "status": "draft",
+  "description": "Three levels of backbone nesting",
+  "kind": "logical",
+  "abstract": true,
+  "type": "http://example.org/StructureDefinition/Medication",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [ {
+      "id": "Medication",
+      "path": "Medication",
+      "short": "Medication",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Base",
+        "min": 0,
+        "max": "*"
+      }
+    }, {
+      "id": "Medication.name",
+      "path": "Medication.name",
+      "short": "Name",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Medication.name",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "string"
+      } ],
+      "mustSupport": true
+    }, {
+      "id": "Medication.dose",
+      "path": "Medication.dose",
+      "short": "Dose",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Medication.dose",
+        "min": 0,
+        "max": "*"
+      },
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "Medication.dose.amount",
+      "path": "Medication.dose.amount",
+      "short": "Amount",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Medication.dose.amount",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "Quantity"
+      } ],
+      "binding": {
+        "strength": "preferred",
+        "valueSet": "http://example.org/ValueSet/units"
+      }
+    }, {
+      "id": "Medication.dose.timing",
+      "path": "Medication.dose.timing",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Medication.dose.timing",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "Medication.dose.timing.period",
+      "path": "Medication.dose.timing.period",
+      "short": "Period",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Medication.dose.timing.period",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "Period"
+      } ]
+    }, {
+      "id": "Medication.dose.timing.event",
+      "path": "Medication.dose.timing.event",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Medication.dose.timing.event",
+        "min": 0,
+        "max": "*"
+      },
+      "type": [ {
+        "code": "dateTime"
+      } ]
+    }, {
+      "id": "Medication.note",
+      "path": "Medication.note",
+      "short": "Note",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Medication.note",
+        "min": 0,
+        "max": "*"
+      },
+      "type": [ {
+        "code": "string"
+      } ],
+      "isModifier": true
+    } ]
+  },
+  "differential": {
+    "element": [ {
+      "id": "Medication",
+      "path": "Medication",
+      "short": "Medication",
+      "min": 0,
+      "max": "*"
+    }, {
+      "id": "Medication.name",
+      "path": "Medication.name",
+      "short": "Name",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "string"
+      } ],
+      "mustSupport": true
+    }, {
+      "id": "Medication.dose",
+      "path": "Medication.dose",
+      "short": "Dose",
+      "min": 0,
+      "max": "*",
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "Medication.dose.amount",
+      "path": "Medication.dose.amount",
+      "short": "Amount",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "Quantity"
+      } ],
+      "binding": {
+        "strength": "preferred",
+        "valueSet": "http://example.org/ValueSet/units"
+      }
+    }, {
+      "id": "Medication.dose.timing",
+      "path": "Medication.dose.timing",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "Medication.dose.timing.period",
+      "path": "Medication.dose.timing.period",
+      "short": "Period",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "Period"
+      } ]
+    }, {
+      "id": "Medication.dose.timing.event",
+      "path": "Medication.dose.timing.event",
+      "min": 0,
+      "max": "*",
+      "type": [ {
+        "code": "dateTime"
+      } ]
+    }, {
+      "id": "Medication.note",
+      "path": "Medication.note",
+      "short": "Note",
+      "min": 0,
+      "max": "*",
+      "type": [ {
+        "code": "string"
+      } ],
+      "isModifier": true
+    } ]
+  }
+}

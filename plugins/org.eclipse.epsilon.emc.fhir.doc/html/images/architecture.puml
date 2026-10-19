@@ -1,0 +1,42 @@
+@startuml
+!pragma layout smetana
+
+interface IModel
+abstract class Model
+
+class FhirModel {
+  +load()
+  +store()
+  +allContents()
+  +getAllOfType(type)
+  +getAllOfKind(type)
+  +createInstance(type)
+}
+
+class FhirTypeResolver {
+  +hasType(type)
+  +isTypeOf(instance, type)
+  +isKindOf(instance, type)
+  +resolveClass(type)
+}
+
+class FhirPropertyGetter {
+  +invoke(object, property, context)
+}
+
+class FhirPropertySetter {
+  +invoke(object, property, value, context)
+}
+
+class FhirModelLoadTask {
+  +createModel(name, properties)
+}
+
+IModel <|-- Model
+Model <|-- FhirModel
+FhirModel --> FhirTypeResolver
+FhirModel --> FhirPropertyGetter
+FhirModel --> FhirPropertySetter
+FhirModel ..> FhirModelLoadTask : created by
+
+@enduml

@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Concepts - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="concepts">Concepts</h1>
+<p>This page is a glossary for two kinds of reader: Epsilon users who have not met FHIR conformance artefacts, and FHIR people who have not used Epsilon's model management. Each term says what it is in plain words, then how fhir-emc treats it, naming the driver property or operation. Terms are ordered so that each one only needs the ones above it. Where a statement is about the current code it is checked against the bundles under <code>bundles/</code>; where it is about a plan it says so and names the OpenSpec change.</p>
+<h2 id="epsilon-side">Epsilon side</h2>
+<h3 id="emc-and-the-epsilon-model">EMC and the Epsilon model</h3>
+<p>Epsilon's languages (EOL, EVL, ETL, EGL) never touch data directly. They talk to a <em>model</em>: an object that implements Epsilon's Model Connectivity (EMC) interface. A model answers a small set of questions: which elements are of type <code>T</code> (<code>T.allInstances()</code>), what is the value of property <code>p</code> on element <code>e</code>, create or delete an element, store the model. A <em>driver</em> is the Java class that implements this for one kind of data. Epsilon ships drivers for EMF, XML, CSV and others; a script does not care which one is behind a name.</p>
+<p>In fhir-emc each driver is registered under a model type name, which is what you put in <code>&lt;epsilon.loadModel type="..."&gt;</code> or in an Eclipse launch configuration (<code>plugin.xml</code> in each driver bundle):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Model type</th>
+<th>Driver class</th>
+<th>Backing</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code></td>
+<td><code>FhirModel</code></td>
+<td>live HAPI resources</td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code></td>
+<td><code>FhirConformanceModel</code></td>
+<td>live HAPI conformance resources</td>
+</tr>
+<tr class="odd">
+<td><code>FHIRLogicalModel</code></td>
+<td><code>FhirLogicalModelDriver</code></td>
+<td>live HAPI objects (<code>StructureDefinition</code> with <code>kind=logical</code>, see <a href="#logical-model">Logical model</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Besides the model, fhir-emc adds <em>operations</em> to EOL, such as <code>sd.snapshot()</code> or <code>r.validate()</code>. These are Epsilon operation contributors, registered through the extension point <code>org.eclipse.epsilon.common.dt.operationContributor</code>. Headless Ant tasks of Epsilon builds before 2.9.0.202610022019 do not discover them; call <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> first (README, "Things to know"; design <code>logical-definition-fold-in</code> D7 for the history).</p>
+<p>For the full picture of how the drivers relate, see <a href="../philosophy/three-drivers.html">Three drivers</a>.</p>
+<h2 id="fhir-side">FHIR side</h2>
+<h3 id="fhir-resource">FHIR resource</h3>
+<p>A FHIR resource is a typed JSON or XML document: <code>Patient</code>, <code>Observation</code>, <code>Encounter</code>. It is data about the world (a person, a measurement). FHIR exists in versions; fhir-emc supports R4 and R5, selected by the property <code>fhirVersion</code> (default <code>R4</code>) on every driver. Version matters because HAPI has a separate Java class family for each (<code>org.hl7.fhir.r4.model.*</code> and <code>org.hl7.fhir.r5.model.*</code>), and the shapes differ in places.</p>
+<p>How fhir-emc treats it: the <code>FHIR</code> driver reads resources from a directory of <code>.json</code>/<code>.xml</code> files (<code>sourceType=file</code>, <code>directory</code>) or from a FHIR server (<code>sourceType=server</code>, <code>serverUrl</code>, optionally <code>resourceTypes=Patient,Observation</code>). Each resource becomes one live HAPI object, and <code>Patient.allInstances()</code> returns those objects. Property access goes through HAPI's <code>FhirTerser</code>, then <code>@Child</code> reflection, then bean getters (<code>FhirPropertyGetter</code>), so <code>p.name</code> gives the list of HAPI <code>HumanName</code> objects (empty when there is none), not copies. <code>store()</code> writes JSON back to the directory, or creates or updates resources on the server (<code>FhirServerSource.storeResources</code>).</p>
+<pre><code>for (p in Patient.allInstances()) {
+  (p.id + &quot;: &quot; + p.name).println();
+}</code></pre>
+<h3 id="structuredefinition-profile-differential-snapshot">StructureDefinition, profile, differential, snapshot</h3>
+<p>A <code>StructureDefinition</code> (SD) is a resource that describes the shape of other data. It lists <em>elements</em> (<code>Patient.name</code>, <code>Patient.name.family</code>) with cardinality (<code>min</code>, <code>max</code>), types, terminology bindings, invariants and slicing. The same resource type is used for several jobs, told apart by two fields:</p>
+<ul>
+<li><code>kind</code>: <code>resource</code>, <code>complex-type</code>, <code>primitive-type</code> or <code>logical</code>.</li>
+<li><code>derivation</code>: <code>specialization</code> (defines a new type, as the base specification does) or <code>constraint</code> (a <em>profile</em>: a restriction of an existing definition, such as AU Core Patient restricting Patient).</li>
+</ul>
+<p>A profile does not repeat everything. It states only what it changes, in its <em>differential</em>. The full, flattened list of elements (the base's elements with the profile's changes applied) is its <em>snapshot</em>. Most published SDs carry both, but an SD you author usually has only the differential, and generating the snapshot is non-trivial: it needs the base definition, its base, and so on up the chain, and the rules for merging are intricate. HAPI's <code>ProfileUtilities</code> does this.</p>
+<p>How fhir-emc treats it:</p>
+<ul>
+<li>Type names. <code>StructureDefinition.allInstances()</code> returns every loaded SD. The alias <code>Profile</code> returns only those with <code>derivation = constraint</code>. The old Ecore <code>Profile</code> type covered every SD (1448 for AU Core with dependencies, mostly base-spec specialisations), so a script that meant "all SDs" must now say <code>StructureDefinition</code> (<code>conformance-on-hapi/design.md</code>, D3 and "Characterised").</li>
+<li>Elements. <code>ElementDefinition.allInstances()</code> (alias <code>ElementDef</code>) returns the flattened snapshot elements of all loaded SDs, or the differential elements for an SD that has no snapshot. <code>element.children</code> and <code>element.parent</code> are computed from element paths and slice names, because HAPI stores the list flat (D4).</li>
+<li>Snapshots. <code>sd.snapshot()</code> generates the snapshot on first use, stores it on the SD object and returns it. An existing snapshot is not regenerated, except that an authoring operation that edits a differential marks the snapshot stale so that the next <code>snapshot()</code> rebuilds it. Property <code>generateSnapshots=true</code> (default <code>false</code>) generates all missing snapshots at the end of load instead, and fails the load if one cannot be generated. A missing base is an error that names the canonical URL.</li>
+<li>No static typing. Elements are HAPI <code>ElementDefinition</code> objects, not typed Ecore objects, so scripts use HAPI getters (<code>e.getPath()</code>, <code>e.getMin()</code>).</li>
+</ul>
+<pre><code>(&quot;Profiles: &quot; + Profile.allInstances().size()).println();
+(&quot;Must-support elements: &quot;
+  + ElementDefinition.allInstances().select(e | e.mustSupport).size()).println();</code></pre>
+<p>The README's "Migrating scripts from the Ecore conformance model" section lists the old-to-new mapping for each of these names.</p>
+<h3 id="valueset-and-codesystem">ValueSet and CodeSystem</h3>
+<p>A <code>CodeSystem</code> defines codes and their meaning (SNOMED CT, LOINC, or a small list inside an IG). A <code>ValueSet</code> selects codes, usually by composing includes and excludes of codes from one or more code systems, often with filters such as "descendants of concept X". A StructureDefinition element can bind to a ValueSet with a strength (<code>required</code>, <code>extensible</code>, <code>preferred</code>, <code>example</code>), which is what makes a value set matter to a profile.</p>
+<p>How fhir-emc treats it: both are live HAPI objects in a <code>FHIRConformance</code> model (<code>ValueSet.allInstances()</code>, <code>CodeSystem.allInstances()</code>). Two operations ask the FHIR library what a value set means: <code>vs.expand()</code> returns the concepts of its expansion (flattened <code>expansion.contains</code> components) and <code>vs.contains(system, code)</code> returns a boolean. Both work offline from the loaded code systems and value sets. When a value set needs a code system that is not loaded (for example a SNOMED CT <code>is-a</code> filter) and no terminology server is configured, the call raises <code>NotExpandableException</code> naming what is missing, instead of returning an empty set or silently passing (<code>conformance-on-hapi/design.md</code>, D6; <code>NotExpandableException</code> Javadoc). The engine itself resolves <code>is-a</code> and <code>descendent-of</code> filters over an available code system and refuses other filters over one (<code>tasks.md</code>, 3.3).</p>
+<h3 id="canonical-url">Canonical URL</h3>
+<p>A canonical URL is the global name of a conformance resource, held in its <code>url</code> element, optionally followed by <code>|version</code>. Resources refer to each other by it: a profile's <code>baseDefinition</code>, a binding's <code>valueSet</code>, an element type's <code>profile</code> and <code>targetProfile</code> are all canonical URLs, plain strings, not object links. A canonical URL is a name, not necessarily an address you can fetch.</p>
+<p>How fhir-emc treats it: the model keeps an index from <code>url</code> and <code>url|version</code> to the loaded resource. <code>x.resolve()</code> on a string or a HAPI <code>uri</code>/<code>canonical</code> value returns the loaded resource or <code>null</code>. It never throws for an unresolved reference and never goes to the network. When several versions of one URL are loaded, the bare URL gives the later one (<code>FhirConformanceModel.resolve</code>); <code>url|version</code> is exact.</p>
+<pre><code>var base = profile.baseDefinition.resolve();   // null if the base is not loaded
+&#39;http://example.org/nothing&#39;.resolve();        // null</code></pre>
+<p><code>getElementById(id)</code> on the model also falls back to <code>resolve(id)</code>, so a canonical URL can be used as an element id.</p>
+<h3 id="package-fhir-npm-package-and-the-package-cache">Package (FHIR NPM package and the package cache)</h3>
+<p>An implementation guide (IG) is published as a <em>FHIR NPM package</em>: a <code>.tgz</code> with a <code>package/</code> folder holding the IG's StructureDefinitions, ValueSets, CodeSystems and so on as JSON, plus a <code>package.json</code> with name (<code>hl7.fhir.au.core</code>), version and dependencies. The FHIR tooling convention is a local cache of unpacked packages at <code>~/.fhir/packages/&lt;id&gt;#&lt;version&gt;</code>, which the validator, SUSHI and the IG Publisher all share. The FHIR core specification is itself such a package: <code>hl7.fhir.r4.core#4.0.1</code> and <code>hl7.fhir.r5.core#5.0.0</code>.</p>
+<p>How fhir-emc treats it: the <code>FHIRConformance</code> driver accepts any mix of sources and loads them all into one model:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>Loads</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>conformanceDirectory</code></td>
+<td>every <code>.json</code> and <code>.xml</code> file directly inside the directory</td>
+</tr>
+<tr class="even">
+<td><code>packageFile</code></td>
+<td>one <code>.tgz</code> package</td>
+</tr>
+<tr class="odd">
+<td><code>packageId</code> + <code>packageVersion</code></td>
+<td>one package from the package cache (a package not in the cache is fetched by the cache manager)</td>
+</tr>
+<tr class="even">
+<td><code>packageIds</code></td>
+<td>comma-separated <code>id</code> or <code>id#version</code> entries</td>
+</tr>
+<tr class="odd">
+<td><code>resolveDependencies</code></td>
+<td><code>true</code> also loads each package's direct dependencies (one level, default <code>false</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Only conformance types are kept: StructureDefinition, ValueSet, CodeSystem, ConceptMap, CapabilityStatement, SearchParameter, OperationDefinition and ImplementationGuide (<code>ConformanceLoader.CONFORMANCE_TYPES</code>). Loading fails with an error naming the culprit if a source is missing, or a file does not parse. The package's identity (<code>name</code>, <code>version</code>, <code>fhirVersion</code>) is made available as an <code>ImplementationGuide</code> object.</p>
+<p>The core specification is treated separately. With <code>useBaseSpec=true</code> (default), the core package of the model's version is read from the cache only (it is never downloaded) and made available to snapshot generation and terminology; it does not appear in <code>StructureDefinition.allInstances()</code>. If it is not in the cache, the first snapshot or validation fails with a message naming <code>hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code> and suggesting <code>useBaseSpec=false</code> (<code>ConformanceEngine.baseSpec</code>). The reason for reading the cache rather than the classpath is that the HAPI resources jars are not vendored (<code>conformance-on-hapi/design.md</code>, D5).</p>
+<h3 id="validation-support-chain">Validation-support chain</h3>
+<p>HAPI's validator and snapshot generator do not read data directly. They ask an <code>IValidationSupport</code> object for "the StructureDefinition with this URL", "the CodeSystem with this URL", "is this code in this value set?". A <em>validation-support chain</em> (<code>ValidationSupportChain</code>) is an ordered list of such providers asked in turn until one can answer. It is how HAPI lets you combine your own resources, the base specification and terminology services.</p>
+<p>How fhir-emc treats it: one chain per model, built on the first need (snapshot, validation, FHIRPath, expansion), not at load, and rebuilt when the model's resources change. The order is:</p>
+<ol type="1">
+<li>the resources loaded in the model, as the live objects (a StructureDefinition without snapshot is held behind a copy so that generation does not alter your object by accident);</li>
+<li>the base specification, when <code>useBaseSpec</code> is true and the core package is not already loaded;</li>
+<li>snapshot generation (<code>SnapshotGeneratingValidationSupport</code>);</li>
+<li>a remote terminology service, only if <code>terminologyServer</code> is set;</li>
+<li>in-memory terminology over the loaded code systems and value sets;</li>
+<li>HAPI's common code systems.</li>
+</ol>
+<p>(<code>ConformanceEngine.chain</code>.) The chain is why an edit made in EOL is seen by the next <code>validate()</code>, and why loading stays fast when a script only reads names and elements.</p>
+<h3 id="terminology-server">Terminology server</h3>
+<p>A terminology server (such as Ontoserver) holds large code systems and answers expansion, validation and lookup requests over FHIR's REST API. Large systems like SNOMED CT cannot reasonably be carried in a package.</p>
+<p>How fhir-emc treats it: the property <code>terminologyServer=&lt;url&gt;</code> on <code>FHIRConformance</code>. Unset (the default), no network is used by <code>validate()</code>, <code>expand()</code> or <code>contains()</code>; a binding that cannot be checked offline is reported as a warning or information issue, not as success. Set, a <code>RemoteTerminologyServiceValidationSupport</code> is placed ahead of the in-memory layer. The default is offline for deterministic tests and CI (<code>conformance-on-hapi/design.md</code>, D6).</p>
+<h3 id="validation-and-fhirpath">Validation and FHIRPath</h3>
+<p>The FHIR validator checks a resource against its profiles: cardinality, types, bindings and invariants. Invariants are written in FHIRPath, a path expression language over FHIR data.</p>
+<p>How fhir-emc treats it: with a <code>FHIRConformance</code> model in the module, <code>r.validate()</code> and <code>r.validate(profileUrl)</code> return a sequence of issues (<code>severity</code>, <code>code</code>, <code>message</code>, <code>location</code>, <code>expression</code>, <code>key</code>), and <code>x.evaluate('fhirpath')</code> returns FHIRPath results. They work on any HAPI resource of the model's version (loaded, authored or parsed in the script) as long as a <code>FHIRConformance</code> model is in the same module, because the chain belongs to that model. Use <code>i.getMessage()</code> because <code>message</code> is an EOL keyword. A <code>validate('url')</code> naming a profile that is not loaded is an error, not a pass. The README section "Validation and FHIRPath on a conformance model" has the EVL idiom.</p>
+<h2 id="authoring-side">Authoring side</h2>
+<h3 id="logical-model">Logical model</h3>
+<p>A logical model is a StructureDefinition with <code>kind = logical</code>. It describes a concept as a tree of elements, like a profile, but of no existing FHIR resource: a data dictionary entry, a clinical information model, or a protocol's states. It has no HAPI Java class (there is no <code>BloodPressure</code> class), which makes it hard to instantiate with the generic HAPI classes; that is the subject of the planned <code>logical-model-instantiation</code> change.</p>
+<p>How fhir-emc treats it, as of the current code: the <code>FHIRLogicalModel</code> driver reads <code>kind=logical</code> StructureDefinitions from <code>logicalModelDirectory</code> and, if set, a <code>packageId</code> (JSON and XML, only when <code>readOnLoad</code> is <code>true</code>, default) as live HAPI objects, available under the type names <code>LogicalModel</code> and <code>ElementNode</code>, and writes them back with <code>store()</code> (both snapshot and differential for a definition that is its own snapshot). Authoring operations exist on those objects (<code>addRoot</code>, <code>addChild</code>, <code>addBackbone</code>, <code>bindTo</code>, <code>addMapping</code>, <code>declareMappingIdentity</code>). It is a configuration of the conformance driver (change <code>logical-definition-fold-in</code>). See <a href="../philosophy/three-drivers.html">Three drivers</a> for how it differs from the other two.</p>
+<p>Under <code>FHIRConformance</code>, a logical SD that was loaded is just a StructureDefinition with <code>kind = logical</code> and <code>derivation = specialization</code>; it is not in <code>Profile</code>.</p>
+<h3 id="fsh-fhir-shorthand">FSH (FHIR Shorthand)</h3>
+<p>FSH is a compact text language for authoring profiles, value sets and logical models. The SUSHI compiler turns FSH into the JSON conformance resources that go into a package. Many IG projects author in FSH and never write JSON by hand.</p>
+<p>How fhir-emc treats it: fhir-emc does not read FSH. The <code>FHIRLogicalModel</code> driver writes it: <code>driver.storeFsh(directory)</code> writes one <code>&lt;name&gt;.fsh</code> per logical model (a <code>Logical:</code> definition, its elements and mapping declarations), and <code>FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code> is the same from a plain JVM, for headless builds where the operation contributor is not discovered. The <code>FHIRConformance</code> driver has no FSH output.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../philosophy/three-drivers.html">Three drivers</a>: which driver to use for which job, and how they relate.</li>
+<li><a href="../philosophy/index.html">Philosophy</a>: why conformance artefacts are live HAPI objects.</li>
+<li><span class="repo">README</span> (<code>README.md</code>): configuration tables, validation, migration from the Ecore model.</li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code>: decisions D1 to D9 for the conformance driver.</li>
+<li><code>openspec/changes/logical-definition-fold-in/design.md</code>: the design of the logical driver (implemented).</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The package registry used when a requested package is not in the cache is whatever <code>FilesystemPackageCacheManager</code> is configured with by default; this was not checked, so this page does not name it.</li>
+<li>Whether <code>resolveDependencies</code> should go deeper than one level is not decided here; the code states one level as "the characterised contract" (<code>ConformanceLoader</code>).</li>
+<li>The claim that headless discovery works from Epsilon 2.9.0.202610022019 comes from the README and <code>logical-definition-fold-in/design.md</code> D7; it was not re-run for this page.</li>
+</ul>
+<p class="generated">Generated from <code>docs/philosophy/concepts.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

@@ -1,0 +1,127 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "http://example.org/StructureDefinition/Vitals",
+  "name": "Vitals",
+  "title": "Vitals with several mapping identities",
+  "status": "active",
+  "description": "Two declared identities, one used identity that is not declared",
+  "mapping": [ {
+    "identity": "fhir",
+    "uri": "http://hl7.org/fhir",
+    "name": "FHIR Resource Mapping"
+  }, {
+    "identity": "ddl",
+    "uri": "urn:ddl:schema",
+    "name": "Source DDL Schema"
+  } ],
+  "kind": "logical",
+  "abstract": false,
+  "type": "http://example.org/StructureDefinition/Vitals",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [ {
+      "id": "Vitals",
+      "path": "Vitals",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Base",
+        "min": 0,
+        "max": "*"
+      },
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Observation"
+      } ]
+    }, {
+      "id": "Vitals.pulse",
+      "path": "Vitals.pulse",
+      "short": "Pulse",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Vitals.pulse",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "integer"
+      } ],
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Observation.valueInteger",
+        "comment": "comment is not carried into FSH"
+      }, {
+        "identity": "ddl",
+        "map": "vitals.pulse : INTEGER"
+      } ]
+    }, {
+      "id": "Vitals.temp",
+      "path": "Vitals.temp",
+      "short": "Temperature",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Vitals.temp",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "decimal"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "vitals.temp : DECIMAL"
+      }, {
+        "identity": "undeclared",
+        "map": "x.y"
+      } ]
+    } ]
+  },
+  "differential": {
+    "element": [ {
+      "id": "Vitals",
+      "path": "Vitals",
+      "min": 0,
+      "max": "*",
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Observation"
+      } ]
+    }, {
+      "id": "Vitals.pulse",
+      "path": "Vitals.pulse",
+      "short": "Pulse",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "integer"
+      } ],
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Observation.valueInteger",
+        "comment": "comment is not carried into FSH"
+      }, {
+        "identity": "ddl",
+        "map": "vitals.pulse : INTEGER"
+      } ]
+    }, {
+      "id": "Vitals.temp",
+      "path": "Vitals.temp",
+      "short": "Temperature",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "decimal"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "vitals.temp : DECIMAL"
+      }, {
+        "identity": "undeclared",
+        "map": "x.y"
+      } ]
+    } ]
+  }
+}

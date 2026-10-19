@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+   xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+   <modelVersion>4.0.0</modelVersion>
+   <parent>
+      <groupId>org.eclipse.epsilon</groupId>
+      <artifactId>plugins</artifactId>
+      <version>2.10.0-SNAPSHOT</version>
+   </parent>
+   <artifactId>org.eclipse.epsilon.emc.fhir.deps</artifactId>
+   <packaging>eclipse-plugin</packaging>
+
+   <!--
+     TEMPORARY dependency-handling bundle. The real strategy (decision D2: target
+     platform vs a shaded uber-JAR vs keeping an embed) is undecided. For now the
+     49 third-party jars are NOT tracked in git; they are fetched into lib/ from
+     Maven Central at build time by maven-dependency-plugin (generate-resources),
+     exactly as the fhir-emc .deps bundle did, and referenced by the bundle's
+     Bundle-ClassPath / build.properties. lib/ is excluded from the index.
+   -->
+   <properties>
+      <hapi.fhir.version>8.0.0</hapi.fhir.version>
+   </properties>
+
+   <build>
+      <plugins>
+         <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <version>3.6.1</version>
+            <executions>
+               <execution>
+                  <id>copy-hapi-deps</id>
+                  <phase>generate-resources</phase>
+                  <goals><goal>copy</goal></goals>
+                  <configuration>
+                     <outputDirectory>${project.basedir}/lib</outputDirectory>
+                     <stripVersion>true</stripVersion>
+                     <artifactItems>
+                        <!-- HAPI FHIR core -->
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-base</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-structures-r4</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-structures-r5</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-client</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-validation</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-converter</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-caching-api</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>hapi-fhir-caching-caffeine</artifactId><version>${hapi.fhir.version}</version></artifactItem>
+                        <!-- HL7 FHIR model JARs -->
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.r4</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.r5</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.r4b</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.dstu2</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.dstu2016may</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.dstu3</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.utilities</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>org.apache.commons</groupId><artifactId>commons-compress</artifactId><version>1.27.1</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.convertors</artifactId><version>6.4.0</version></artifactItem>
+                        <artifactItem><groupId>ca.uhn.hapi.fhir</groupId><artifactId>org.hl7.fhir.validation</artifactId><version>6.4.0</version></artifactItem>
+                        <!-- Third-party deps -->
+                        <artifactItem><groupId>com.github.ben-manes.caffeine</groupId><artifactId>caffeine</artifactId><version>3.1.8</version></artifactItem>
+                        <artifactItem><groupId>com.google.code.gson</groupId><artifactId>gson</artifactId><version>2.10.1</version></artifactItem>
+                        <artifactItem><groupId>com.google.guava</groupId><artifactId>guava</artifactId><version>33.3.1-jre</version></artifactItem>
+                        <artifactItem><groupId>com.google.guava</groupId><artifactId>failureaccess</artifactId><version>1.0.2</version></artifactItem>
+                        <artifactItem><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>3.15.0</version></artifactItem>
+                        <artifactItem><groupId>commons-io</groupId><artifactId>commons-io</artifactId><version>2.16.1</version></artifactItem>
+                        <artifactItem><groupId>commons-codec</groupId><artifactId>commons-codec</artifactId><version>1.17.1</version></artifactItem>
+                        <artifactItem><groupId>org.apache.commons</groupId><artifactId>commons-text</artifactId><version>1.12.0</version></artifactItem>
+                        <artifactItem><groupId>org.apache.httpcomponents.client5</groupId><artifactId>httpclient5</artifactId><version>5.1.3</version></artifactItem>
+                        <artifactItem><groupId>org.apache.httpcomponents.core5</groupId><artifactId>httpcore5</artifactId><version>5.1.3</version></artifactItem>
+                        <artifactItem><groupId>org.apache.httpcomponents.core5</groupId><artifactId>httpcore5-h2</artifactId><version>5.1.3</version></artifactItem>
+                        <artifactItem><groupId>org.apache.httpcomponents</groupId><artifactId>httpclient</artifactId><version>4.5.14</version></artifactItem>
+                        <artifactItem><groupId>org.apache.httpcomponents</groupId><artifactId>httpcore</artifactId><version>4.4.16</version></artifactItem>
+                        <artifactItem><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId><version>2.17.2</version></artifactItem>
+                        <artifactItem><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>2.17.2</version></artifactItem>
+                        <artifactItem><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-annotations</artifactId><version>2.17.2</version></artifactItem>
+                        <artifactItem><groupId>com.fasterxml.jackson.datatype</groupId><artifactId>jackson-datatype-jsr310</artifactId><version>2.17.2</version></artifactItem>
+                        <artifactItem><groupId>com.fasterxml.woodstox</groupId><artifactId>woodstox-core</artifactId><version>6.7.0</version></artifactItem>
+                        <artifactItem><groupId>org.codehaus.woodstox</groupId><artifactId>stax2-api</artifactId><version>4.2.2</version></artifactItem>
+                        <!-- needed by the validator (message formatting, PluralRules) -->
+                        <artifactItem><groupId>com.ibm.icu</groupId><artifactId>icu4j</artifactId><version>78.3</version></artifactItem>
+                        <artifactItem><groupId>org.fhir</groupId><artifactId>ucum</artifactId><version>1.0.9</version></artifactItem>
+                        <artifactItem><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>2.0.16</version></artifactItem>
+                        <artifactItem><groupId>org.thymeleaf</groupId><artifactId>thymeleaf</artifactId><version>3.1.2.RELEASE</version></artifactItem>
+                        <artifactItem><groupId>ognl</groupId><artifactId>ognl</artifactId><version>3.3.4</version></artifactItem>
+                        <artifactItem><groupId>org.attoparser</groupId><artifactId>attoparser</artifactId><version>2.0.7.RELEASE</version></artifactItem>
+                        <artifactItem><groupId>org.unbescape</groupId><artifactId>unbescape</artifactId><version>1.1.6.RELEASE</version></artifactItem>
+                        <artifactItem><groupId>commons-logging</groupId><artifactId>commons-logging</artifactId><version>1.3.4</version></artifactItem>
+                        <artifactItem><groupId>io.opentelemetry</groupId><artifactId>opentelemetry-api</artifactId><version>1.44.1</version></artifactItem>
+                        <artifactItem><groupId>io.opentelemetry</groupId><artifactId>opentelemetry-context</artifactId><version>1.44.1</version></artifactItem>
+                        <artifactItem><groupId>io.opentelemetry.instrumentation</groupId><artifactId>opentelemetry-instrumentation-annotations</artifactId><version>2.10.0</version></artifactItem>
+                     </artifactItems>
+                  </configuration>
+               </execution>
+            </executions>
+         </plugin>
+      </plugins>
+   </build>
+</project>

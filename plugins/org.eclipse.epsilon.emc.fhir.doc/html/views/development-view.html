@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Development view - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="development-view">Development view</h1>
+<p>This page describes how fhir-emc is laid out, built, packaged and tested: which directory holds what, why HAPI FHIR is wrapped in a single OSGi bundle, why there are three kinds of tests, what each CI job does, and how to run the same steps locally. It is written for contributors who know Epsilon and MDE but have not worked with Tycho or HAPI before.</p>
+<h2 id="repository-layout">Repository layout</h2>
+<p>The root <code>pom.xml</code> lists the Maven modules. The directories group them by role.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Path</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir</code></td>
+<td>Core driver: the <code>FHIR</code> model for live resources (<code>FhirModel</code>, type resolver, property getter/setter, operation contributors).</td>
+</tr>
+<tr class="even">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.conformance</code></td>
+<td><code>FHIRConformance</code> driver, backed by HAPI objects. Unit tests in <code>src-test/</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.logical</code></td>
+<td><code>FHIRLogicalModel</code> driver. Unit tests in <code>src-test/</code>.</td>
+</tr>
+<tr class="even">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.deps</code></td>
+<td>HAPI FHIR and its dependencies, wrapped as one OSGi bundle. See below.</td>
+</tr>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.dt</code>, <code>.doc</code></td>
+<td>Eclipse UI integration and Eclipse help.</td>
+</tr>
+<tr class="even">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.test</code></td>
+<td>Tests of the core driver, a fragment of the core bundle (<code>Fragment-Host: org.eclipse.epsilon.emc.fhir</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>tests/org.eclipse.epsilon.emc.fhir.osgi</code></td>
+<td>Separate test plug-in that runs inside Equinox against the packaged bundles.</td>
+</tr>
+<tr class="even">
+<td><code>tests/org.eclipse.epsilon.emc.fhir.it</code></td>
+<td>Testcontainers integration tests (need Docker).</td>
+</tr>
+<tr class="odd">
+<td><code>features/</code>, <code>sites/</code></td>
+<td>Eclipse feature and the P2 update site built from it.</td>
+</tr>
+<tr class="even">
+<td><code>ci/</code></td>
+<td><code>fhir-packages.txt</code> and <code>populate-fhir-package-cache.sh</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>openspec/</code></td>
+<td>Specifications and change proposals. See <a href="#openspec-workflow">OpenSpec workflow</a>.</td>
+</tr>
+<tr class="even">
+<td><code>examples/</code>, <code>ant/</code></td>
+<td>Runnable examples, including a standalone Ant build.</td>
+</tr>
+</tbody>
+</table>
+<p>The old Ecore conformance metamodel bundle no longer exists; it was removed when the conformance driver moved onto HAPI objects (history: <code>openspec/changes/conformance-on-hapi/</code>). The logical-model metamodel bundle <code>org.eclipse.epsilon.emc.fhir.logical.metamodel</code> was removed by <code>logical-definition-fold-in</code> (with the EMF generator scripts that served it); no bundle in the tree is generated code any more.</p>
+<h2 id="build-maven-and-tycho">Build: Maven and Tycho</h2>
+<p>Epsilon is an Eclipse project and its engines are OSGi bundles, so a driver has to be an OSGi bundle too. Tycho is the Maven extension that builds OSGi bundles, features and P2 repositories from their manifests.</p>
+<ul>
+<li><code>.mvn/extensions.xml</code> registers the <code>tycho-build</code> extension and <code>.mvn/maven.config</code> pins <code>-Dtycho-version=5.0.4</code>. It also sets two <code>jdk.xml</code> entity-size limits to 0 (the file gives no reason; unverified).</li>
+<li><code>target-platform.target</code> defines what the bundles compile against: Eclipse 2026-03, Orbit, the Epsilon interim P2 repository and JUnit Jupiter. Resolving it needs network access the first time (<code>openspec/changes/conformance-on-hapi/tasks.md</code>, task 6.4).</li>
+<li>The parent <code>pom.xml</code> declares environments for linux/gtk, win32 and macosx on x86_64.</li>
+<li>The Java baseline is JavaSE-21 (<code>Bundle-RequiredExecutionEnvironment</code> in the manifests).</li>
+</ul>
+<p>The original spec <code>openspec/specs/fhir-build-infra/spec.md</code> describes a "pomless" build. The code differs: every bundle directory carries its own small <code>pom.xml</code> with the root as parent. Treat the poms as the truth.</p>
+<p>Maven version: the README and <code>CONTRIBUTING.md</code> require Maven 3.9 or later, and the CI image is <code>maven:3.9-eclipse-temurin-21</code>. The only place a patch version appears is the record that <code>clean verify</code> was run green with Maven 3.9.9 (<code>openspec/changes/conformance-on-hapi/tasks.md</code>, task 7.5). Nothing in the repository pins 3.9.9.</p>
+<h2 id="the-deps-bundle-why-hapi-is-wrapped">The deps bundle: why HAPI is wrapped</h2>
+<p>HAPI FHIR and the HL7 core libraries are plain jars, not OSGi bundles, and they have a deep transitive dependency tree. The decision (recorded in <code>openspec/changes/archive/2026-10-13-fhir-emc-driver/design.md</code>, Decision 2) was to embed all of them in one bundle, <code>org.eclipse.epsilon.emc.fhir.deps</code>, rather than wrap each jar separately with a p2 tool, which was rejected as too complex. The consequences:</p>
+<ul>
+<li><strong>How the jars get there.</strong> <code>bundles/org.eclipse.epsilon.emc.fhir.deps/pom.xml</code> copies a fixed list of artifacts into <code>lib/</code> with <code>maven-dependency-plugin</code> in the <code>generate-resources</code> phase, stripping versions from the file names. HAPI itself is <code>${hapi.fhir.version}</code> (8.0.0); the HL7 <code>org.hl7.fhir.*</code> jars are 6.4.0. <code>lib/</code> is git-ignored (see <code>.gitignore</code>) and rebuilt on every build.</li>
+<li><strong>How the bundle exposes them.</strong> <code>META-INF/MANIFEST.MF</code> lists every jar in <code>Bundle-ClassPath</code> (<code>.</code> plus <code>lib/*.jar</code>), so inside the bundle they behave as one class path. Only the packages named in <code>Export-Package</code> are visible to other bundles: for example <code>ca.uhn.fhir.context</code>, <code>ca.uhn.fhir.parser</code>, <code>org.hl7.fhir.r4.model</code>, <code>org.hl7.fhir.r5.model</code>, <code>org.hl7.fhir.r5.conformance.profile</code> and <code>org.hl7.fhir.common.hapi.validation.validator</code>. The driver bundles take it with <code>Require-Bundle: org.eclipse.epsilon.emc.fhir.deps</code>.</li>
+<li><strong>Two rules follow.</strong> A jar that is missing from <code>Bundle-ClassPath</code> fails at run time, not at compile time. A HAPI package that a driver uses must be in <code>Export-Package</code>; the conformance work added <code>ca.uhn.fhir.context.support</code>, <code>org.hl7.fhir.r5.conformance.profile</code>, <code>org.hl7.fhir.r5.context</code> and <code>org.hl7.fhir.exceptions</code> for this reason (task 2.0).</li>
+</ul>
+<h3 id="the-icu4j-lesson">The icu4j lesson</h3>
+<p>A spike for the conformance driver found that the first validator error message crashed with <code>NoClassDefFoundError: com/ibm/icu/text/PluralRules</code>: the validator formats messages with ICU, and <code>icu4j</code> was not in the bundle (<code>openspec/changes/conformance-on-hapi/design.md</code>, "Runtime dependency gaps"). The fix was to add <code>com.ibm.icu:icu4j</code> 78.3 to the copy list in the pom and to <code>Bundle-ClassPath</code>.</p>
+<p>The important part is what did not catch it. A plain unit test has all of Maven's dependencies on its class path and may pass whatever the manifest says. The design recorded the risk that such a mistake "would therefore ship undetected", and task 6.4 added a test that runs inside Equinox. That test was checked to go red when <code>lib/icu4j.jar</code> is removed from <code>Bundle-ClassPath</code>; it fails with the same <code>NoClassDefFoundError</code>. This is the reason the project has two kinds of in-process tests.</p>
+<h2 id="three-kinds-of-tests">Three kinds of tests</h2>
+<p><img src="../images/diagrams/test-kinds.svg" alt="Three kinds of tests, from fast plain-classpath unit tests up to Docker-based integration tests" /></p>
+<p><em>The three kinds of tests, what each proves, and which CI job runs it.</em></p>
+<p><strong>Plain-classpath unit tests.</strong> The conformance and logical bundles keep tests in <code>src-test/</code>. Their poms set <code>testSourceDirectory</code> to <code>src-test</code> and run <code>maven-surefire-plugin</code> in the <code>test</code> phase, so <code>mvn test</code> runs them without starting Equinox. They are fast and are where behaviour is pinned: loading, snapshots, validation, authoring.</p>
+<p>Earlier, <code>src-test</code> was only compiled on a developer machine because git-ignored <code>.classpath</code> files declared it; CI printed <code>No tests to run.</code> and passed. Task 6.5 fixed this, and the <code>unit-test</code> job now fails if no <code>TEST-*.xml</code> is produced (<code>openspec/changes/conformance-on-hapi/design.md</code>, risks).</p>
+<p><strong>In-Equinox tests.</strong> Two modules, both <code>eclipse-test-plugin</code>, run through <code>tycho-surefire-plugin</code> in the <code>integration-test</code> phase, so they need <code>mvn verify</code>; <code>mvn test</code> does not run them. They load the bundles as packaged, with manifests, <code>Bundle-ClassPath</code>, exports and <code>plugin.xml</code> as a real Eclipse would see them.</p>
+<ul>
+<li><code>bundles/org.eclipse.epsilon.emc.fhir.test</code> is a fragment of the core bundle, so it sees the core's internals (JUnit 4 provider).</li>
+<li><code>tests/org.eclipse.epsilon.emc.fhir.osgi</code> is deliberately not a fragment: it uses <code>Require-Bundle</code> and can only reach what the bundles export (JUnit 6 provider). It contains <code>ConformanceOsgiSmokeTest</code> (load, snapshot, expand, validation messages that need icu4j), <code>AntModelTypeTest</code> and <code>AntContributorDiscoveryTest</code> (Epsilon Ant tasks through the headless Ant runner), and <code>OperationContributorInstallTest</code>. The design reasons are in <code>openspec/changes/conformance-on-hapi/tasks.md</code>, task 6.4.</li>
+</ul>
+<p>Both run headless (<code>useUIHarness</code> is false) and need no Docker.</p>
+<p><strong>Integration tests.</strong> <code>tests/org.eclipse.epsilon.emc.fhir.it</code> runs <code>*IT</code> classes in Equinox with Testcontainers and a HAPI JPA server image. <code>FhirServerContainerIT</code> is annotated <code>disabledWithoutDocker = true</code>, so it skips when no usable Docker is found, including when Testcontainers' detection fails for a configuration reason (see <a href="../foundations/developer-guide.html">the developer guide</a>). Run locally with a working Docker it passes (checked 2026-10-16).</p>
+<h3 id="characterisation-tests">Characterisation tests</h3>
+<p><code>FhirConformanceCharacterisationTest</code> holds a set of expected counts for AU Core 2.0.0: for example 26 StructureDefinitions, 1817 elements, 335 must-support elements and 331 elements with a value-set binding without dependencies, and 1448 StructureDefinitions, 3907 value sets and 2020 code systems with <code>resolveDependencies=true</code>. The numbers were recorded from the earlier Ecore-backed driver and were the contract for the rewrite (task 1.1 of <code>conformance-on-hapi</code>). The rewritten driver reproduces them.</p>
+<p>The rule: these constants must never change to make a test pass. If a count differs, the driver changed what it loads, and that is either a bug or a decision that has to be made on purpose and recorded in a spec. Only the accessor code in the test is allowed to change, as it did when the Ecore-backed accessors were replaced.</p>
+<p>Note that the in-test comment explains why the <code>Profile</code> count differs from the <code>StructureDefinition</code> count: the old <code>Profile</code> type covered every loaded StructureDefinition, the new alias is narrower (design decision D3).</p>
+<h2 id="the-fhir-package-cache">The FHIR package cache</h2>
+<p>The conformance tests read real FHIR packages from the local FHIR package cache, <code>~/.fhir/packages</code>, with one <code>&lt;id&gt;#&lt;version&gt;/package/</code> directory per package. The same cache supplies the base specification when <code>useBaseSpec</code> is on (the default; design D5), so any snapshot or validation test needs <code>hl7.fhir.r4.core#4.0.1</code> there.</p>
+<p><code>ci/fhir-packages.txt</code> lists the packages (AU Core 2.0.0 and its direct dependencies, <code>hl7.fhir.au.ereq#1.0.0</code> for the multi-package test, and <code>hl7.fhir.r5.core#5.0.0</code>). <code>ci/populate-fhir-package-cache.sh</code> downloads whatever is missing:</p>
+<ul>
+<li>The cache directory defaults to <code>~/.fhir/packages</code> and is overridable with <code>FHIR_PACKAGE_CACHE</code>. The registry defaults to <code>https://packages.fhir.org</code> (<code>FHIR_PACKAGE_REGISTRY</code>). An alternative list file may be passed as the first argument.</li>
+<li>Packages already present are skipped, so the script is safe to rerun.</li>
+<li>Blank lines and <code>#</code> comments in the list are ignored. Add a line <code>id#version</code> when a new test needs another package.</li>
+</ul>
+<p>CI runs the script at the start of <code>unit-test</code>, <code>osgi-test</code> and <code>test</code>. The cache is not part of the repository, so a fresh clone without it fails the tests with an error naming the missing package.</p>
+<h2 id="ci-pipeline">CI pipeline</h2>
+<p><img src="../images/diagrams/ci-pipeline.svg" alt="Activity diagram of the CI stages build, test and deploy, with the three parallel test jobs" /></p>
+<p><em>The jobs of <code>.gitlab-ci.yml</code>: one build, three parallel test jobs, and a deploy job on main and tags.</em></p>
+<table>
+<thead>
+<tr class="header">
+<th>Job</th>
+<th>Stage</th>
+<th>What it does</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>build</code></td>
+<td>build</td>
+<td><code>mvn clean compile -B</code>; keeps <code>**/target/</code> for an hour.</td>
+<td>Maven repository cached in <code>.m2/repository</code>.</td>
+</tr>
+<tr class="even">
+<td><code>unit-test</code></td>
+<td>test</td>
+<td>Populates the cache, then <code>mvn -B test -pl bundles/...fhir.logical,bundles/...fhir.conformance -am</code>.</td>
+<td>Strict. Fails if either bundle has no <code>TEST-*.xml</code>, which is how a silent "No tests to run." is caught. Publishes JUnit reports.</td>
+</tr>
+<tr class="odd">
+<td><code>osgi-test</code></td>
+<td>test</td>
+<td>Populates the cache, then <code>mvn -B verify -pl bundles/...fhir.test,tests/...fhir.osgi -am</code>.</td>
+<td>Strict, no Docker. <code>-am</code> also reruns unit tests of the bundles it depends on. Same silent-skip check.</td>
+</tr>
+<tr class="even">
+<td><code>test</code></td>
+<td>test</td>
+<td>Populates the cache, then <code>mvn clean verify -B</code> with a <code>docker:dind</code> service.</td>
+<td><code>allow_failure: true</code>. Runs everything including the Testcontainers tests and builds the P2 site, kept as an artifact.</td>
+</tr>
+<tr class="odd">
+<td><code>deploy-p2</code></td>
+<td>deploy</td>
+<td><code>mvn clean verify -B -DskipTests</code>, then uploads the site zip to the project's generic package registry as <code>fhir-emc-p2/&lt;version&gt;</code> and <code>fhir-emc-p2/latest</code>.</td>
+<td>Only on <code>main</code> and on tags. The version is the tag, or the short commit SHA.</td>
+</tr>
+</tbody>
+</table>
+<p>Only <code>unit-test</code> and <code>osgi-test</code> are blocking for the behaviour of the conformance and logical drivers. A green <code>test</code> job alone is weaker evidence, because it is allowed to fail.</p>
+<h2 id="running-things-locally">Running things locally</h2>
+<p>Prerequisites: JDK 21, Maven 3.9 or later, network for the first target-platform resolution, and Docker only for the integration tests (<code>CONTRIBUTING.md</code>).</p>
+<pre class="bash"><code># 1. fill the FHIR package cache (once; safe to repeat)
+./ci/populate-fhir-package-cache.sh
+
+# 2. fast loop: plain-classpath unit tests of the two drivers
+mvn -B test -pl bundles/org.eclipse.epsilon.emc.fhir.logical,bundles/org.eclipse.epsilon.emc.fhir.conformance -am
+
+# 3. packaging check: tests inside Equinox
+mvn -B verify -pl bundles/org.eclipse.epsilon.emc.fhir.test,tests/org.eclipse.epsilon.emc.fhir.osgi -am
+
+# 4. everything, including Testcontainers and the P2 site (needs Docker for the ITs)
+mvn clean verify -B</code></pre>
+<p>The P2 site ends up in <code>sites/org.eclipse.epsilon.emc.fhir.site/target/repository/</code>. <code>-o</code> (offline) worked once the target platform had been resolved (task 7.5). The test fragment <code>FhirServerIntegrationTest</code> skips itself unless <code>FHIR_SERVER_URL</code> is set; <code>start-test-server.sh</code> and <code>docker-compose.yml</code> exist in the repository root for running a local server, but their use is not covered by the specs reviewed here.</p>
+<h2 id="openspec-workflow">OpenSpec workflow</h2>
+<p>Behaviour and decisions are kept in <code>openspec/</code> (schema <code>spec-driven</code>, <code>openspec/config.yaml</code>):</p>
+<ul>
+<li><code>openspec/specs/&lt;capability&gt;/spec.md</code> holds the current requirements with scenarios.</li>
+<li><code>openspec/changes/&lt;change&gt;/</code> holds a proposed change: <code>proposal.md</code> (why and what), <code>design.md</code> (decisions, alternatives, risks), <code>tasks.md</code> (checklist), and <code>specs/</code> with the requirement deltas.</li>
+<li>Finished changes move to <code>openspec/changes/archive/&lt;date&gt;-&lt;change&gt;/</code> and their deltas are merged into <code>openspec/specs/</code>.</li>
+</ul>
+<p><code>.claude/commands/opsx/</code> and <code>.claude/skills/openspec-*</code> provide the commands for the steps (new, continue, apply, verify, sync, archive and so on). In practice <code>tasks.md</code> is also the lab notebook: ticked items carry dates, what was verified and what could not be (see task 6.4 and 7.5 of <code>conformance-on-hapi</code>). When you look for why something is the way it is, read the <code>design.md</code> of the change that introduced it before the code.</p>
+<p>Some archived specs still describe superseded designs, such as the Ecore conformance metamodel and pomless bundles. Prefer the code and the current non-archived changes.</p>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li><code>.mvn/maven.config</code> sets <code>jdk.xml.maxGeneralEntitySizeLimit</code> and <code>jdk.xml.totalEntitySizeLimit</code> to 0; the reason is not recorded in the files reviewed.</li>
+<li>How the plain-classpath surefire run obtains the HAPI jars (via the Tycho-resolved bundle dependencies or the deps bundle <code>lib/</code>) was not traced; the page therefore does not claim it.</li>
+<li>No pom configures <code>plantuml-maven-plugin</code>, although <code>openspec/changes/fhir-emc-javadoc</code> plans rendered diagrams under <code>doc-files/</code>. Whether that change is completed was not verified.</li>
+<li><code>README.md</code> says <code>mvn clean verify</code> "runs ... Testcontainers integration tests (requires Docker)"; the <code>.gitlab-ci.yml</code> <code>test</code> job allows failure, and the Docker tests skip when Docker is not usable. Whether the CI runner provides Docker was not verified.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><span class="repo">Documentation index and other views</span> (<code>docs/README.md</code>) (unverified: written by another part of this documentation set)</li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code> and <code>tasks.md</code></li>
+<li><code>openspec/specs/fhir-osgi-deps/spec.md</code>, <code>fhir-build-infra/spec.md</code>, <code>fhir-testing/spec.md</code></li>
+<li><code>CONTRIBUTING.md</code></li>
+</ul>
+<p class="generated">Generated from <code>docs/views/development-view.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

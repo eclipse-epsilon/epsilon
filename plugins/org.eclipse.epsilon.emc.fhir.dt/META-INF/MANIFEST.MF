@@ -1,0 +1,23 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Epsilon FHIR EMC Driver UI
+Bundle-SymbolicName: org.eclipse.epsilon.emc.fhir.dt;singleton:=true
+Bundle-Version: 2.10.0.qualifier
+Bundle-Vendor: Eclipse Epsilon
+Require-Bundle: org.eclipse.epsilon.emc.fhir,
+ org.eclipse.epsilon.emc.fhir.conformance,
+ org.eclipse.epsilon.emc.fhir.logical,
+ org.eclipse.epsilon.eol.engine,
+ org.eclipse.epsilon.common.dt,
+ org.eclipse.core.runtime,
+ org.eclipse.core.resources,
+ org.eclipse.jface,
+ org.eclipse.swt,
+ org.eclipse.ui
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-ActivationPolicy: lazy
+Export-Package: org.eclipse.epsilon.emc.fhir.dt,
+ org.eclipse.epsilon.emc.fhir.dt.settings
+Import-Package: org.junit.jupiter.api;resolution:=optional,
+ org.junit.jupiter.api.function;resolution:=optional,
+ org.opentest4j;resolution:=optional

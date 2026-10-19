@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Validation and terminology: technical reference - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="validation-and-terminology-technical-reference">Validation and terminology: technical reference</h1>
+<p>This page is the precise reference for the part of the <code>FHIRConformance</code> driver that needs the rest of the FHIR library: the validation-support chain, snapshot generation, ValueSet expansion and membership, instance validation and FHIRPath. It states what the code does, with the names, messages and conditions it uses. The narrative of the same behaviour is in the <a href="../views/process-view.html">process view</a>; the reasons for the design are in the <a href="../philosophy/design-principles.html">design principles</a> and in <code>openspec/changes/conformance-on-hapi/design.md</code>. Everything here concerns the <code>org.eclipse.epsilon.emc.fhir.conformance</code> bundle, R4 and R5 only.</p>
+<p>Contents: <a href="#1-components">1 Components</a>, <a href="#2-the-validation-support-chain">2 The chain</a>, <a href="#3-laziness-and-what-triggers-construction">3 Laziness</a>, <a href="#4-the-base-specification">4 Base specification</a>, <a href="#5-snapshots">5 Snapshots</a>, <a href="#6-terminology">6 Terminology</a>, <a href="#7-validation">7 Validation</a>, <a href="#8-fhirpath">8 FHIRPath</a>, <a href="#9-threads-and-synchronisation">9 Threads</a>, <a href="#10-performance-characteristics">10 Performance</a>, <a href="#11-class-loaders-and-osgi">11 Class loaders</a>, <a href="#12-known-false-positives-and-limits">12 Known false positives and limits</a>.</p>
+<h2 id="1-components">1. Components</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Class</th>
+<th>Visibility</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FhirConformanceModel</code></td>
+<td>public</td>
+<td>Owns the resource list, the <code>generation</code> counter and the set of stale snapshots; creates one <code>ConformanceEngine</code> per <code>load()</code>; wraps every engine call in a <code>BundleClassLoaderScope</code>; for <code>validate</code> it snapshots profiles first (section 7).</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceEngine</code></td>
+<td>package-private</td>
+<td>The chain, the base specification, snapshot generation, expansion, membership, validator and FHIRPath. Never owns resources: the model passes its resource list and generation into every call.</td>
+</tr>
+<tr class="odd">
+<td><code>ConformanceEngineContributor</code></td>
+<td>public</td>
+<td>EOL operations <code>snapshot()</code>, <code>expand()</code>, <code>contains(system, code)</code> on StructureDefinition and ValueSet targets.</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceValidationContributor</code></td>
+<td>public</td>
+<td>EOL operations <code>validate()</code>, <code>validate(profileUrl)</code>, <code>evaluate(expression)</code> on any resource, and <code>evaluate</code> also on any non-primitive element.</td>
+</tr>
+<tr class="odd">
+<td><code>Issue</code></td>
+<td>public record</td>
+<td>One validation outcome (section 7.3).</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceEngineException</code></td>
+<td>public, unchecked</td>
+<td>A snapshot, terminology, validation or FHIRPath operation that cannot be answered.</td>
+</tr>
+<tr class="odd">
+<td><code>NotExpandableException</code></td>
+<td>public, extends the above</td>
+<td>A ValueSet that cannot be expanded or checked; <code>getMissing()</code> gives the canonical URL of the missing CodeSystem or ValueSet, or <code>null</code>.</td>
+</tr>
+<tr class="even">
+<td><code>BundleClassLoaderScope</code></td>
+<td>package-private</td>
+<td>Sets the thread context class loader for the duration of an engine call (section 11).</td>
+</tr>
+</tbody>
+</table>
+<p>Both contributors are registered through the <code>org.eclipse.epsilon.common.dt.operationContributor</code> extension point in <code>plugin.xml</code> (test: <code>ConformanceValidationTest.registeredInPluginXml</code>). Headless Ant tasks do not discover that extension point; the OSGi test <code>OperationContributorInstallTest</code> and <code>AntModelTypeTest.validateAndEvaluateRunInAnEolTask</code> cover how they are installed there. Either contributor can also be constructed bound to one model. Which model answers a call:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Contributor</th>
+<th>Rule</th>
+<th>Failure</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ConformanceEngineContributor</code></td>
+<td>The model that <code>owns</code> the target; otherwise the only available model if there is exactly one.</td>
+<td><code>ConformanceEngineException</code>: "The resource does not belong to a FHIRConformance model"</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceValidationContributor</code></td>
+<td>The model that <code>owns</code> the target; otherwise the first model of the same FHIR version (R5 if the class name starts with <code>org.hl7.fhir.r5.</code>, else R4).</td>
+<td><code>ConformanceEngineException</code>: "No FHIRConformance model of the resource's FHIR version is available"</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-the-validation-support-chain">2. The validation-support chain</h2>
+<p><img src="../images/diagrams/validation-chain-layers.svg" alt="The six layers of the validation-support chain in lookup order; the base specification and remote terminology layers are optional." /></p>
+<p><em>Layers in the order they are passed to HAPI's <code>ValidationSupportChain</code>. Shaded layers are conditional.</em></p>
+<p>The chain is a HAPI <code>ValidationSupportChain</code> assembled in <code>ConformanceEngine.chain(...)</code>. The list order below is the order the layers are given to the chain constructor.</p>
+<table>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Layer</th>
+<th>Present</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td><code>PrePopulatedValidationSupport</code></td>
+<td>always</td>
+<td>The model's <code>StructureDefinition</code>, <code>ValueSet</code>, <code>CodeSystem</code> and <code>SearchParameter</code> resources that have a non-empty <code>url</code>. A StructureDefinition without a snapshot is registered as a copy (the shield, section 5.2). Any other resource type (<code>ConceptMap</code>, <code>CapabilityStatement</code>, <code>OperationDefinition</code>) stays in the model but is not visible to the chain.</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>Base specification, a second <code>PrePopulatedValidationSupport</code></td>
+<td><code>useBaseSpec=true</code> (default) and no loaded <code>ImplementationGuide</code> has the core <code>packageId</code></td>
+<td>Section 4.</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td><code>SnapshotGeneratingValidationSupport</code></td>
+<td>always</td>
+<td>HAPI's snapshot generator. For R5 the engine does not use it for generation (section 5.4).</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td><code>RemoteTerminologyServiceValidationSupport(context, terminologyServer)</code></td>
+<td><code>terminologyServer</code> is set</td>
+<td>Section 6.4.</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td><code>InMemoryTerminologyServerValidationSupport</code></td>
+<td>always</td>
+<td>Expansion and membership from the CodeSystems and ValueSets of layers 1 and 2.</td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td><code>CommonCodeSystemsTerminologyService</code></td>
+<td>always</td>
+<td>HAPI's built-in handling of common code systems.</td>
+</tr>
+</tbody>
+</table>
+<p>Two conditions decide the optional layers:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Condition</th>
+<th>Where</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>useBaseSpec</code></td>
+<td><code>FhirConformanceModel</code>, default <code>true</code> (<code>DEFAULT_USE_BASE_SPEC</code>)</td>
+<td><code>false</code>: layer 2 is never added and the package cache is never read (<code>useBaseSpecFalseDoesNotReadTheBaseSpecification</code>).</td>
+</tr>
+<tr class="even">
+<td>A loaded <code>ImplementationGuide</code> whose <code>packageId</code> is <code>hl7.fhir.r4.core</code> (R4) or <code>hl7.fhir.r5.core</code> (R5)</td>
+<td><code>chain()</code>, variable <code>hasCore</code></td>
+<td>The core package is then a source of the model, so layer 2 is skipped even when <code>useBaseSpec=true</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>terminologyServer</code></td>
+<td>property, default unset</td>
+<td>Layer 4 exists only when set. The default chain contains no <code>RemoteTerminologyServiceValidationSupport</code> and the tests assert that no connection is attempted (<code>defaultChainHasNoNetworkLayerAndMakesNoRequests</code>).</td>
+</tr>
+</tbody>
+</table>
+<p><code>isCodeSystemSupported</code>, <code>fetchStructureDefinition</code> and the other lookups are answered by the first layer that has an answer; that is HAPI behaviour that this page does not re-verify, except where a test pins it (the remote layer is placed before the in-memory layer: <code>terminologyServerAddsARemoteLayerAheadOfTheInMemoryOne</code>).</p>
+<p><code>FhirConformanceModel.getValidationSupport()</code> returns the same chain for scripts and Java callers. It is built on first call and rebuilt after changes (section 3).</p>
+<h2 id="3-laziness-and-what-triggers-construction">3. Laziness and what triggers construction</h2>
+<p><code>load()</code> creates a new <code>ConformanceEngine</code> that holds only its configuration (<code>useBaseSpec</code>, <code>terminologyServer</code>, package cache folder) and builds nothing. <code>generateSnapshots=true</code> is the one exception: it snapshots every loaded StructureDefinition at the end of load and so builds the chain then (<code>generateSnapshotsGeneratesAtTheEndOfLoad</code>). A failure fails the load with an <code>EolModelLoadingException</code> that wraps the <code>ConformanceEngineException</code> (<code>generateSnapshotsFailsTheLoadOnAMissingBase</code>).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Call</th>
+<th>Builds the chain?</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>load()</code>, <code>.all</code>, <code>Profile.all</code>, <code>ElementDefinition.all</code>, <code>resolve()</code>, property reads</td>
+<td>No (<code>chainIsBuiltLazilyAndTheBaseSpecificationReadOnce</code>, <code>validationIsLazy</code>)</td>
+</tr>
+<tr class="even">
+<td><code>snapshot()</code> of a definition that has a non-empty snapshot and is not stale</td>
+<td>No: <code>ensureSnapshot</code> returns before asking for the chain (<code>existingSnapshotIsNeverRegenerated</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>snapshot()</code> of any other StructureDefinition</td>
+<td>Yes</td>
+</tr>
+<tr class="even">
+<td><code>expand()</code>, <code>contains()</code>, <code>validate()</code>, <code>evaluate()</code>, <code>getValidationSupport()</code></td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<p>A chain is reused while <code>chainGeneration == generation</code>. The model bumps <code>generation</code> in three places:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Event</th>
+<th>Counter</th>
+<th>Also dropped</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A resource is added, created or deleted; an authoring operation runs; <code>invalidate()</code> is called</td>
+<td>+1 (<code>invalidate()</code>)</td>
+<td>canonical index, element index</td>
+</tr>
+<tr class="even">
+<td>A property is assigned through Epsilon (<code>FhirConformancePropertySetter</code> calls <code>changed()</code>)</td>
+<td>+1</td>
+<td>canonical index, cached element trees; the element index is kept</td>
+</tr>
+<tr class="odd">
+<td>Snapshot generation (<code>ensureSnapshot</code>)</td>
+<td>not changed</td>
+<td><code>elementIndex</code> is dropped by the model; the engine's validator is dropped (section 5.5)</td>
+</tr>
+</tbody>
+</table>
+<p>Changes that Java code makes directly to HAPI objects are not noticed; call <code>model.invalidate()</code>. After a rebuild, the layer-2 base specification is reused, not read again. The model layer is rebuilt completely: every registered resource passes through <code>forgetConversion</code>, and every snapshotless StructureDefinition is copied again.</p>
+<p>The validator and the FHIRPath engine are also created lazily, once per chain: <code>validate</code> creates a <code>FhirValidator</code> when none exists or when the chain object changed; <code>evaluate</code> does the same for the <code>IFhirPath</code>.</p>
+<h2 id="4-the-base-specification">4. The base specification</h2>
+<p><code>ConformanceEngine.baseSpec()</code> reads the core package of the model's FHIR version from the FHIR package cache only. It never downloads (<code>loadPackageFromCacheOnly</code>).</p>
+<table>
+<thead>
+<tr class="header">
+<th>FHIR version</th>
+<th>Package read</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>R4</td>
+<td><code>hl7.fhir.r4.core#4.0.1</code></td>
+<td><code>coreId()</code> and <code>coreVersion()</code></td>
+</tr>
+<tr class="even">
+<td>R5</td>
+<td><code>hl7.fhir.r5.core#5.0.0</code></td>
+<td>idem</td>
+</tr>
+</tbody>
+</table>
+<p>Cache location: the default of HAPI's <code>FilesystemPackageCacheManager</code> when no folder is given (the error text says <code>~/.fhir/packages</code>), or the folder passed to the engine. The model's <code>baseSpecCacheFolder</code> field is set only by the test method <code>setBaseSpecCacheFolder</code>; there is no configuration property for it.</p>
+<p>What is read: every file in the package's <code>package</code> folder that ends in <code>.json</code> and starts with <code>StructureDefinition-</code>, <code>ValueSet-</code> or <code>CodeSystem-</code>. Each is parsed with the version's JSON parser and registered. Other files (<code>SearchParameter-*</code>, <code>ConceptMap-*</code>, and so on) are skipped. Each resource gets the user data <code>DefaultProfileValidationSupport.SOURCE_PACKAGE_ID</code> set to the package id; the validator's check of a StructureDefinition's <code>type</code> reads it (section 12).</p>
+<p>Errors, with the exact message prefixes from the code:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Situation</th>
+<th><code>ConformanceEngineException</code> message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>The cache manager throws <code>IOException</code> or a runtime exception</td>
+<td><code>Cannot read FHIR core package &lt;id&gt;#&lt;version&gt; from the FHIR package cache: &lt;cause message&gt;</code></td>
+</tr>
+<tr class="even">
+<td>The package is not in the cache</td>
+<td><code>useBaseSpec=true needs the FHIR core package &lt;id&gt;#&lt;version&gt; in the FHIR package cache (&lt;folder or ~/.fhir/packages&gt;), which does not contain it: add it to the cache or set useBaseSpec=false</code></td>
+</tr>
+<tr class="odd">
+<td>Reading or parsing a file fails</td>
+<td><code>Cannot read FHIR core package &lt;id&gt;#&lt;version&gt;: &lt;cause message&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>missingCorePackageFailsNamingPackageAndVersion</code> covers both versions. The failure surfaces from whatever operation first needed the chain: it is not a load error unless <code>generateSnapshots=true</code>.</p>
+<p>Lifetime: <code>baseSpec</code> is an instance field of the engine, and the model creates a new engine on every <code>load()</code>. So the base specification is read once per model load and kept across chain rebuilds (<code>baseSpecLoads</code> stays 1 while <code>chainBuilds</code> is 2 in <code>chainIsBuiltLazilyAndTheBaseSpecificationReadOnce</code>). It is not shared between two models in one JVM, and a model that is loaded twice reads it twice.</p>
+<p><code>DefaultProfileValidationSupport</code> is not used because it needs the <code>hapi-fhir-validation-resources</code> jars, which the <code>deps</code> bundle does not vendor (class comment of <code>baseSpec()</code>).</p>
+<h2 id="5-snapshots">5. Snapshots</h2>
+<p><img src="../images/diagrams/snapshot-state.svg" alt="State diagram of one StructureDefinition&#39;s snapshot: absent, generated, stale; transitions by snapshot(), authoring edits and failures." /></p>
+<p><em>A snapshot is absent, generated or stale. Only an authoring edit of a differential element creates the stale state.</em></p>
+<h3 id="51-when-a-snapshot-is-generated">5.1 When a snapshot is generated</h3>
+<p><code>snapshot(definition)</code> (EOL: <code>sd.snapshot()</code>) requires a StructureDefinition and otherwise throws <code>ConformanceEngineException</code>: <code>snapshot() needs a StructureDefinition, not &lt;object&gt;</code>. It returns the definition's snapshot component. Generation happens in <code>ConformanceEngine.ensureSnapshot</code> when:</p>
+<ul>
+<li>the definition has no snapshot, or a snapshot whose element list is empty (<code>hasSnapshot</code> tests <code>hasSnapshot() &amp;&amp; !getElement().isEmpty()</code>); or</li>
+<li>the definition is in the model's <code>staleSnapshots</code> set.</li>
+</ul>
+<p>Otherwise nothing is done and the existing snapshot is returned. Triggers: a direct <code>snapshot()</code> call; <code>validate()</code> for the requested and declared profiles and for every other loaded StructureDefinition (section 7.1); <code>generateSnapshots=true</code> at load.</p>
+<h3 id="52-staleness-and-shield-copies">5.2 Staleness and shield copies</h3>
+<p>A snapshot becomes stale only through <code>FhirConformanceModel.markSnapshotStale(definition)</code>, which adds a definition that currently has a snapshot to an identity set. <code>ConformanceAuthoring</code> calls it when an authoring operation adds an element to a differential (<code>addElement</code>) or edits an element that is in a differential (<code>edited</code>). It does not mark a definition without a snapshot, because that one is regenerated anyway.</p>
+<p>Not marked stale, and so not regenerated:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Change</th>
+<th>Reason in code</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A property assigned through Epsilon (<code>element.min = 1</code>)</td>
+<td>The setter calls <code>model.changed()</code>, which touches the generation and the indexes but not <code>staleSnapshots</code>.</td>
+</tr>
+<tr class="even">
+<td>Java code that edits a HAPI object</td>
+<td>Nothing observes it.</td>
+</tr>
+<tr class="odd">
+<td>A definition derived from an edited one</td>
+<td>Javadoc of <code>snapshot()</code>: "Snapshots of other definitions derived from an edited one are not refreshed."</td>
+</tr>
+</tbody>
+</table>
+<p><code>staleSnapshots</code> is not cleared by <code>load()</code>; it is keyed by object identity, so objects of a previous load do not matter.</p>
+<p>Shield copies. When the chain is built, a StructureDefinition without a snapshot is not registered itself. A copy is registered instead, and two identity maps (<code>shields</code>: original to copy; <code>shielded</code>: copy to original) are kept. The reason, from the code comment: the validator's worker context generates the snapshot of a snapshotless definition it meets in place, from the differential as written. An authored differential is in call order, not base order, so that snapshot would be wrong, and on the model's own object it would count as an existing snapshot afterwards. A definition that has a snapshot (including a stale one) is registered as itself. After a successful generation, the engine copies the new snapshot into the shield (<code>getSnapshot().copy()</code>), so the chain sees it without a rebuild.</p>
+<h3 id="53-the-algorithm">5.3 The algorithm</h3>
+<p>For definition <code>D</code>, with <code>ensureSnapshot(D, support, inProgress, stale)</code>:</p>
+<ol type="1">
+<li>Return <code>false</code> if <code>D</code> has a snapshot and is not stale.</li>
+<li>Read <code>url</code>, <code>baseDefinition</code>. The label in messages is the <code>url</code>, or <code>StructureDefinition &lt;id&gt;</code> when there is none. A missing or empty base is an error.</li>
+<li>Fetch the base from the chain. If the fetch returns a shield copy, use the loaded original instead. A missing base is an error.</li>
+<li>If <code>D</code> is already in <code>inProgress</code>, the base chain is circular: an error.</li>
+<li>If the base has no snapshot or is stale, call <code>ensureSnapshot</code> on the base first, recursively.</li>
+<li>Copy <code>D</code>, clear the copy's snapshot (a stale snapshot is regenerated from scratch), and sort the copy's differential into base order (section 5.4).</li>
+<li>Generate on the copy. R4: <code>support.generateSnapshot(...)</code> with the url, the web URL (the url up to its last <code>/</code>, or the empty string for no url) and the definition's <code>name</code>. R5: <code>ProfileUtilities.generateSnapshot</code> directly.</li>
+<li>Only if the result has a snapshot, set it on <code>D</code>, sort <code>D</code>'s own differential into base order, drop the cached conversion of <code>D</code>, copy the snapshot into the shield if <code>D</code> has one, drop the engine's validator, remove <code>D</code> from <code>stale</code> and return <code>true</code>.</li>
+</ol>
+<p>Errors, all <code>ConformanceEngineException</code>; each leaves <code>D</code> unchanged ("no partial snapshot", <code>missingBaseNamesTheCanonicalAndLeavesNoPartialSnapshot</code>):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Cause</th>
+<th>Message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>No <code>baseDefinition</code></td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: it has no baseDefinition</code></td>
+</tr>
+<tr class="even">
+<td>Base not in the chain</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: base definition &lt;base&gt; is not loaded</code> followed, when <code>useBaseSpec=false</code>, by <code> (useBaseSpec=false, so the base specification is not available)</code></td>
+</tr>
+<tr class="odd">
+<td>Circular base chain</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: its baseDefinition chain is circular</code></td>
+</tr>
+<tr class="even">
+<td>The generator throws a runtime exception</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: &lt;exception message&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>The generator returns nothing or an empty snapshot</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: the snapshot generator returned none</code></td>
+</tr>
+</tbody>
+</table>
+<p>A missing base further up the chain is reported for the definition whose base is missing, naming that canonical (<code>missingBaseFurtherUpTheChainNamesIt</code>).</p>
+<h3 id="54-differential-ordering">5.4 Differential ordering</h3>
+<p><code>ProfileUtilities</code> matches differential elements against the base snapshot in one forward pass, so an element that comes too early is silently not matched and its constraints are lost. Authoring operations append in call order. <code>orderDifferential</code> therefore sorts the differential with a stable sort keyed by <code>basePosition(basePaths, path)</code>:</p>
+<ol type="1">
+<li>the index of the first base snapshot element whose path equals the element path;</li>
+<li>else the index of the first base element whose path ends in <code>[x]</code> such that the element path starts with the part before <code>[x]</code> followed by an upper-case letter (<code>Observation.valueString</code> sits at <code>Observation.value[x]</code>);</li>
+<li>else repeat with the path shortened by its last <code>.segment</code>;</li>
+<li>else <code>0</code>.</li>
+</ol>
+<p>The sort is stable, so a differential that is already in base order is unchanged. It runs on the copy before generation and on the original after a successful generation, so the stored differential is in the order the generator needed. Slices and children of an unexpanded element sort with the longest prefix the base has.</p>
+<p>For R5 the engine calls <code>ProfileUtilities</code> itself because, per the comment on <code>generateR5</code>, HAPI 8.0.0's <code>SnapshotGeneratingValidationSupport</code> generates into the R5 object and then clears and refills that object's snapshot from itself, which leaves it empty. R4 and the other versions convert and are not affected.</p>
+<h3 id="55-side-effects">5.5 Side effects</h3>
+<p>After a successful generation the model drops <code>elementIndex</code> (the snapshot elements replace the differential ones in the <code>ElementDefinition</code> index) and the engine sets <code>validator = null</code>, because the validator keeps converted copies of every definition it listed. The chain itself is kept: <code>generation</code> does not move.</p>
+<h2 id="6-terminology">6. Terminology</h2>
+<h3 id="61-operations">6.1 Operations</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Operation</th>
+<th>Returns</th>
+<th>Defined in</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>vs.expand()</code></td>
+<td>The concepts of the expansion as HAPI <code>ValueSetExpansionContainsComponent</code> objects, flattened: the <code>expansion.contains</code> tree is walked and only nodes that have a <code>code</code> are returned.</td>
+<td><code>ConformanceEngine.expand</code></td>
+</tr>
+<tr class="even">
+<td><code>vs.contains(system, code)</code></td>
+<td><code>boolean</code>: <code>result.isOk()</code> of <code>validateCodeInValueSet</code> with default <code>ConceptValidationOptions</code> and no display.</td>
+<td><code>ConformanceEngine.contains</code></td>
+</tr>
+</tbody>
+</table>
+<p>Neither ever returns an empty expansion in place of an error. The EOL snippet below is adapted from <code>FhirConformanceEngineTest.operationsFromEol</code>; the names and the system URL are that test's fixture.</p>
+<pre><code>var vs = ValueSet.all.selectOne(v | v.getName() = &#39;mammals&#39;);
+vs.expand().size().println();
+vs.contains(&#39;http://example.org/animals&#39;, &#39;dog&#39;);   // true or false</code></pre>
+<h3 id="62-when-a-valueset-is-not-expandable">6.2 When a ValueSet is not expandable</h3>
+<p><img src="../images/diagrams/terminology-fallbacks.svg" alt="Activity diagram of the expandability check and the filter resolution." /></p>
+<p><em>The decision flow, shared with the process view.</em></p>
+<p>Without a <code>terminologyServer</code>, <code>requireExpandable</code> walks <code>compose.include</code> and <code>compose.exclude</code> before any expansion:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Entry</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Has a <code>system</code>, lists no <code>concept</code>, and the CodeSystem is not available</td>
+<td><code>NotExpandableException</code>, <code>missing</code> = the CodeSystem URL; except an <code>exclude</code> with no <code>filter</code>, which is ignored</td>
+</tr>
+<tr class="even">
+<td>An <code>include</code> has <code>valueSet</code> entries</td>
+<td>Each is fetched by its canonical as written, and, if it has a <code>|version</code> and is not found, again without the version. Not found: <code>NotExpandableException</code>, <code>missing</code> = the URL without the version. Found: checked the same way, recursively; a ValueSet whose <code>url</code> was already visited is skipped</td>
+</tr>
+</tbody>
+</table>
+<p>A CodeSystem is available when it is in the chain and is not a stub: <code>codeSystemAvailable</code> returns <code>false</code> if its <code>content</code> is <code>not-present</code> (SNOMED CT in the core package is such a stub: <code>snomedIsAWithTheBaseSpecLoadedIsStillNotExpandableR4</code> and <code>R5</code>), otherwise it asks <code>isCodeSystemSupported</code>.</p>
+<p>Message formats (<code>ConformanceEngine.notExpandable</code> prefixes each with <code>ValueSet &lt;url or "(no url)"&gt; is not expandable: </code>):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Reason text</th>
+<th><code>getMissing()</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>CodeSystem &lt;system&gt; is not loaded and no terminologyServer is configured</code></td>
+<td>the system</td>
+</tr>
+<tr class="even">
+<td><code>the imported ValueSet &lt;url&gt; is not loaded and no terminologyServer is configured</code></td>
+<td>the URL without version</td>
+</tr>
+<tr class="odd">
+<td><code>the filter &lt;property&gt; &lt;op&gt; &lt;value&gt; over CodeSystem &lt;system&gt; is not supported offline (only concept is-a and descendent-of)</code></td>
+<td>the system</td>
+</tr>
+<tr class="even">
+<td><code>code &lt;value&gt; of the filter is not in CodeSystem &lt;system&gt;</code></td>
+<td>the system</td>
+</tr>
+<tr class="odd">
+<td><code>no terminology layer can expand it</code> (outcome <code>null</code>) or <code>no terminology layer can check membership</code></td>
+<td><code>null</code></td>
+</tr>
+<tr class="even">
+<td>the outcome's own error text</td>
+<td><code>null</code></td>
+</tr>
+<tr class="odd">
+<td>the message of a <code>RuntimeException</code> thrown by a layer (for example the terminology server said no)</td>
+<td><code>null</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="63-filters">6.3 Filters</h3>
+<p>The in-memory layer ignores <code>include.filter</code> and would expand the whole CodeSystem. So <code>withFiltersResolved</code> first makes a copy of the ValueSet and replaces each filter over an available CodeSystem by the concepts it selects, over the nested <code>concept</code> tree of the CodeSystem:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Filter</th>
+<th>Handling</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>concept is-a X</code></td>
+<td>X and all its descendants</td>
+</tr>
+<tr class="even">
+<td><code>concept descendent-of X</code></td>
+<td>descendants of X only</td>
+</tr>
+<tr class="odd">
+<td>several filters in one component</td>
+<td>intersection</td>
+</tr>
+<tr class="even">
+<td>any other property or operator over an available CodeSystem</td>
+<td><code>NotExpandableException</code> (never a wider expansion)</td>
+</tr>
+<tr class="odd">
+<td>code <code>X</code> not in the CodeSystem</td>
+<td><code>NotExpandableException</code></td>
+</tr>
+<tr class="even">
+<td>a filter over a CodeSystem that is not available</td>
+<td>left as is (a terminology server answers it; offline it was already refused by <code>requireExpandable</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>A component whose filters select nothing is removed from <code>include</code> or <code>exclude</code>, because a component with neither concepts nor filter would mean "the whole CodeSystem" (tests <code>filtersThatSelectNothingStayEmptyR4</code> and <code>R5</code>, <code>excludeWithAnEmptySelectionExcludesNothingR4</code>, <code>severalFiltersIntersectR4</code>, <code>excludeWithAFilterExcludesOnlyWhatItSelectsR4</code>). The concepts are returned in the CodeSystem's order. The model's own ValueSet is not modified: the rewrite is on a copy.</p>
+<h3 id="64-remote-terminology-server">6.4 Remote terminology server</h3>
+<p>Set with the <code>terminologyServer</code> property (base URL; blank counts as unset). When set:</p>
+<ul>
+<li><code>requireExpandable</code> returns immediately, so the offline refusals above do not apply; the server is asked through layer 4, ahead of the in-memory layer.</li>
+<li>Filters over CodeSystems that are loaded locally are still resolved locally; filters over unavailable ones are passed on.</li>
+<li>A server failure, such as the HTTP 404 of <code>terminologyServerIsAskedForWhatTheLoadedResourcesCannotAnswer</code>, surfaces as a <code>ConformanceEngineException</code> (in <code>expand</code> and <code>contains</code>, a <code>RuntimeException</code> becomes a <code>NotExpandableException</code> with <code>getMissing() == null</code>). The test only asserts the supertype.</li>
+<li><code>terminologyServerSuppliesWhatTheLoadedResourcesLackR4</code> shows the layer requesting <code>/metadata</code>, a <code>CodeSystem</code> search and a <code>ValueSet</code> search on a local test server, and building the expansion from the CodeSystem the server returned.</li>
+<li>The validator also uses it, so a binding or a code check in <code>validate()</code> can go to the server (section 7).</li>
+</ul>
+<p>Without it, nothing leaves the machine (section 10).</p>
+<h2 id="7-validation">7. Validation</h2>
+<h3 id="71-operations">7.1 Operations</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Operation</th>
+<th>Semantics</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>resource.validate()</code></td>
+<td><code>FhirConformanceModel.validate(resource, null)</code>: the profiles named in <code>meta.profile</code>, or the base resource definition if there are none. For a StructureDefinition, ValueSet and so on this validates the conformance resource itself.</td>
+</tr>
+<tr class="even">
+<td><code>resource.validate(profileUrl)</code></td>
+<td>As above and also against <code>profileUrl</code>. The profile can be one loaded in the model.</td>
+</tr>
+<tr class="odd">
+<td><code>x.evaluate(expression)</code></td>
+<td>FHIRPath, section 8.</td>
+</tr>
+</tbody>
+</table>
+<p><code>validate</code> needs a resource: for a nested element it throws <code>ConformanceEngineException</code>: <code>validate() needs a resource, not &lt;element&gt;</code>. It applies to resources of the model's FHIR version, owned by the model or not (section 1).</p>
+<p>Steps of <code>FhirConformanceModel.validate</code>:</p>
+<ol type="1">
+<li>Collect the profile URLs: <code>profileUrl</code> if not null, then every <code>meta.profile</code> value.</li>
+<li>For each, <code>resolve(url)</code>; if a loaded StructureDefinition is found, <code>snapshot</code> it. A failure here propagates (the named profile cannot be snapshotted: an error naming what is missing).</li>
+<li>For every other loaded StructureDefinition, call <code>snapshot</code>, catching <code>ConformanceEngineException</code> and ignoring it: such a definition is reported by the validator if something validates against it. Reason (code comment): the validator would otherwise snapshot every loaded definition it lists that has none, in place and from the differential as written.</li>
+<li>Call <code>ConformanceEngine.validate</code> inside a <code>BundleClassLoaderScope</code>.</li>
+</ol>
+<p><code>ConformanceEngine.validate</code> (synchronized):</p>
+<ol type="1">
+<li>Get the chain; create the <code>FhirValidator</code> with a <code>FhirInstanceValidator(chain)</code> module if none exists or the chain changed.</li>
+<li>If <code>profileUrl</code> is not null and <code>support.fetchStructureDefinition(profileUrl)</code> is <code>null</code>, add the issue <code>error</code>, code <code>not-found</code>, message <code>Profile &lt;profileUrl&gt; could not be found in the loaded definitions</code> plus, when <code>useBaseSpec=false</code>, <code> (useBaseSpec=false, so the base specification is not available)</code>, plus <code>, so the resource was not validated against it</code>. Location, expression and key are <code>null</code>. Without this check HAPI would skip the unknown profile and report the resource conformant (<code>unresolvedProfileIsAnErrorNotAPass</code>, which includes a <code>url|version</code> that nothing loaded has).</li>
+<li>Otherwise add <code>profileUrl</code> to the <code>ValidationOptions</code>.</li>
+<li><code>validateWithResult</code>; a <code>RuntimeException</code> becomes <code>ConformanceEngineException</code>: <code>Validation failed: &lt;message&gt;</code>.</li>
+<li>Map each message to an <code>Issue</code> (7.3). The not-found issue, if any, comes first.</li>
+</ol>
+<p>A <code>meta.profile</code> entry that cannot be found is not checked by step 2 (only <code>profileUrl</code> is); the validator reports it itself (<code>unresolvedProfileIsAnErrorNotAPass</code>, last assertion).</p>
+<h3 id="72-what-no-errors-means">7.2 What "no errors" means</h3>
+<p>The result contains <code>warning</code> and <code>information</code> issues too, for example a binding that cannot be checked offline (the behaviour is the validator's; no test asserts the issue). Use the filter idiom for "no errors" and <code>validate().isEmpty()</code> for "no issues at all". The first snippet is adapted from <code>ConformanceValidationContributor</code>'s Javadoc and <code>evlCritiqueOverValidate</code>:</p>
+<pre><code>context Patient {
+  critique ConformsToProfile {
+    check : self.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+              .select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;).isEmpty()
+    message : self.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+                .select(i | i.severity = &#39;error&#39;).collect(i | i.toString()).concat(&#39;; &#39;)
+  }
+}</code></pre>
+<p><code>Issue.isError()</code> is <code>true</code> for <code>error</code> and <code>fatal</code>.</p>
+<h3 id="73-how-an-issue-is-derived">7.3 How an Issue is derived</h3>
+<p><code>Issue(severity, code, message, location, expression, key)</code> is a Java record with <code>getX()</code> accessors, so EOL reads <code>issue.severity</code>, <code>issue.message</code>, <code>issue.key</code> and so on.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Member</th>
+<th>Derived from</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>severity</code></td>
+<td><code>SingleValidationMessage.getSeverity().getCode()</code></td>
+<td><code>fatal</code>, <code>error</code>, <code>warning</code> or <code>information</code> (per the <code>Issue</code> Javadoc).</td>
+</tr>
+<tr class="even">
+<td><code>code</code></td>
+<td><code>getMessageId()</code></td>
+<td>Passed unchanged; the Javadoc also says "or issue type", the code does not implement a fallback. For the engine's own not-found issue it is the literal <code>not-found</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>message</code></td>
+<td><code>getMessage()</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>location</code></td>
+<td><code>getLocationString()</code></td>
+<td>The element path, possibly followed by <code> (at line[..])</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>expression</code></td>
+<td><code>location</code> cut at the first <code>(at</code>; the whole location if there is none; <code>null</code> if there is no location</td>
+<td>Not computed separately: it is the location without the line suffix. The <code>Issue</code> Javadoc calls it "the FHIRPath of the offending element".</td>
+</tr>
+<tr class="even">
+<td><code>key</code></td>
+<td>First match in the message of the regular expression <code>[Cc]onstraint failed: ([A-Za-z][\w.-]*):</code>, group 1</td>
+<td><code>null</code> when there is no match. Tests: <code>constraintKeyIsReadFromTheValidatorMessage</code> (<code>pat-1</code>, <code>ex-1</code>, no match, <code>null</code>), <code>invariantFailureReportsTheConstraintKey</code>, <code>baseSpecInvariantIsReportedWithItsKey</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><code>Issue.toString()</code> is <code>&lt;severity&gt; &lt;location&gt;: &lt;message&gt;</code>, or <code>&lt;severity&gt; &lt;message&gt;</code> when there is no location.</p>
+<h2 id="8-fhirpath">8. FHIRPath</h2>
+<p><code>x.evaluate(expression)</code> on a resource or a non-primitive element calls <code>ConformanceEngine.evaluate</code> (synchronized) and returns the results as a sequence. The contributor unwraps a primitive to its Java value if that is a <code>Boolean</code>, <code>Integer</code>, <code>BigDecimal</code> or <code>Long</code>, and otherwise to its string form; complex values stay HAPI objects. A syntax or evaluation error is a <code>ConformanceEngineException</code>: <code>FHIRPath '&lt;expression&gt;': &lt;message&gt;</code> (<code>invalidFhirPathIsAnEolError</code>).</p>
+<p><code>FhirContext.newFhirPath()</code> reads the context's validation support, which by default looks for the <code>hapi-fhir-validation-resources</code> jars (not vendored). The engine therefore keeps a <code>FhirContext</code> of its own (<code>FhirContext.forR4()</code> or <code>forR5()</code>, not the cached one that the model shares), calls <code>setValidationSupport(chain)</code> on it and creates the <code>IFhirPath</code> from it. It is recreated when the chain object changes. The shared cached context is never modified.</p>
+<p>Examples, from <code>ConformanceValidationTest.fhirPathOnAResourceAndOnAnElement</code>: <code>patient.evaluate('name.family')</code>, and <code>evaluate('given')</code> on a name element.</p>
+<h2 id="9-threads-and-synchronisation">9. Threads and synchronisation</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Member</th>
+<th>Synchronisation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ConformanceEngine.chain</code>, <code>ensureSnapshot</code> (the public one), <code>validate</code>, <code>evaluate</code></td>
+<td><code>synchronized</code> on the engine instance (one per model load).</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceEngine.expand</code>, <code>contains</code></td>
+<td>Not synchronized; they obtain the chain through the synchronized <code>chain</code> and then run on it without the lock.</td>
+</tr>
+<tr class="odd">
+<td><code>FhirConformanceModel</code> resource list, indexes, <code>generation</code>, <code>staleSnapshots</code></td>
+<td>Plain, unsynchronized.</td>
+</tr>
+<tr class="even">
+<td><code>FhirConformanceModel.validate</code></td>
+<td>Loops over <code>snapshot</code> calls without a model-level lock; only each engine call is serialised.</td>
+</tr>
+</tbody>
+</table>
+<p>The supported case is one thread at a time per model. No test uses a model concurrently. Because the engine's lock is per engine, two models never contend, and shield maps are only touched under the lock.</p>
+<h2 id="10-performance-characteristics">10. Performance characteristics</h2>
+<p>What the code makes evident (no new measurements were taken for this page):</p>
+<ul>
+<li>Chain construction is the expensive step because it can read the core package. The design records one spike measurement: 1543 resources in about 3.5 to 4 seconds for R5 (<code>openspec/changes/conformance-on-hapi/design.md</code>, D5). That number is the spike's, not a benchmark of this code.</li>
+<li>The base specification is read once per engine, that is once per model <code>load()</code>, and kept across rebuilds. Each model has its own copy in memory.</li>
+<li>A rebuild costs a pass over all resources and one copy per snapshotless StructureDefinition. Any resource add or Epsilon property assignment forces the next operation to rebuild. Alternating edits and validation therefore rebuilds on every iteration.</li>
+<li>A rebuild also gives the next <code>validate</code> a new <code>FhirValidator</code>; so does every successful snapshot generation.</li>
+<li>Every <code>validate</code> call visits every loaded StructureDefinition. Current snapshots return immediately without building a chain. A definition that cannot be snapshotted (for example a missing base) is retried on every call, throws and is caught each time, because nothing records the failure.</li>
+<li><code>expand</code> and <code>contains</code> copy a ValueSet only if it has filters. The filter selection indexes the CodeSystem's concepts on every call; there is no cache.</li>
+<li>Nothing touches the network unless a package must be fetched into the cache at load, or a <code>terminologyServer</code> is set.</li>
+</ul>
+<h2 id="11-class-loaders-and-osgi">11. Class loaders and OSGi</h2>
+<p>HAPI finds some implementations with <code>ServiceLoader</code> on the thread context class loader. The symptom without the fix is the message "HAPI-2200: No Cache Service Providers found" from <code>ValidationSupportChain</code> (quoted from the class comment of <code>BundleClassLoaderScope</code>). Inside OSGi the context loader is whatever the caller set; Ant tasks use Ant's own loader, and neither this bundle's loader nor Ant's can see <code>META-INF/services</code> entries in the HAPI bundle, because <code>Require-Bundle</code> exposes exported packages only.</p>
+<p><code>BundleClassLoaderScope.enter()</code> sets the current thread's context class loader to <code>FhirContext.class.getClassLoader()</code> (the loader of the <code>org.eclipse.epsilon.emc.fhir.deps</code> bundle, which sees its own jars) and <code>close()</code> restores the previous one. Use is <code>try (BundleClassLoaderScope scope = BundleClassLoaderScope.enter()) { ... }</code>. Outside OSGi that loader is the application loader and the scope changes nothing.</p>
+<p>It is entered by <code>getValidationSupport</code>, <code>snapshot</code> (around <code>ensureSnapshot</code>), <code>expand</code>, <code>contains</code>, <code>validate</code> (around the engine call only; the preparatory <code>snapshot</code> calls enter their own) and <code>evaluate</code>. It is not entered by loading, <code>resolve()</code>, element navigation or the authoring operations. Scopes nest safely because each restores what it replaced.</p>
+<p>The deps bundle (<code>org.eclipse.epsilon.emc.fhir.deps</code>) lists its jars in <code>Bundle-ClassPath</code>, including <code>lib/icu4j.jar</code>; <code>pom.xml</code> copies <code>com.ibm.icu:icu4j</code> version 78.3. The validator formats messages through ICU, and without it the first validation error fails with <code>NoClassDefFoundError: com/ibm/icu/text/PluralRules</code>. Tests:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Test</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FhirConformanceEngineTest.validatorMessageFormattingNeedsIcu4j</code></td>
+<td>Plain class path only; shows icu4j is among the jars, not that the bundle loads it. Its own comment says so.</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceOsgiSmokeTest.validationErrorMessageNeedsIcu4jInsideTheBundle</code> and <code>validateAndEvaluateRunInsideTheBundle</code></td>
+<td>Inside Equinox: validator, ICU message formatting, the class loader scope, and FHIRPath through the exported <code>ca.uhn.fhir.fhirpath</code> package.</td>
+</tr>
+<tr class="odd">
+<td><code>AntModelTypeTest.validateAndEvaluateRunInAnEolTask</code></td>
+<td>The same through the Ant tasks (<code>epsilon.loadModel type="FHIRConformance"</code>).</td>
+</tr>
+</tbody>
+</table>
+<p>HAPI packages that the conformance bundle uses must be in the deps bundle's <code>Export-Package</code>; the list includes <code>org.hl7.fhir.common.hapi.validation.support</code>, <code>org.hl7.fhir.common.hapi.validation.validator</code>, <code>ca.uhn.fhir.context.support</code>, <code>org.hl7.fhir.r5.conformance.profile</code> and <code>org.hl7.fhir.r5.context</code>. See the <a href="../views/development-view.html">development view</a> for how the bundle is built and why a missing manifest entry only fails at run time.</p>
+<p>One reflective dependency: <code>forgetConversion</code> reads the private constant <code>VersionSpecificWorkerContextWrapper.CANONICAL_USERDATA_KEY</code> once (<code>setAccessible(true)</code>) to clear the converted-R5 copy the validator caches on a resource. If that read fails the key is <code>null</code> and the cache is not cleared; nothing reports it.</p>
+<h2 id="12-known-false-positives-and-limits">12. Known false positives and limits</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>The type Patient is not legal because it is not defined in the FHIR specification</code> reported when validating a StructureDefinition of a resource type.</td>
+<td>The message text is <code>SD_TYPE_NOT_LOCAL</code> in the validator's <code>Messages.properties</code>: "The type {0} is not legal because it is not defined in the FHIR specification. Other types must have a namespace on them". It was reported for every profile of a resource type in R4 and R5 and fixed in commit <code>a377743</code> by setting <code>SOURCE_PACKAGE_ID</code> on the base-specification resources (<code>openspec/changes/conformance-on-hapi/tasks.md</code>, task 5.2). Still open, per that task note: a core package loaded as a model resource (so that layer 2 is not used) is not covered by the fix, and with <code>useBaseSpec=false</code> nothing sets the user data. Neither case was re-run for this page. A valid authored profile validates without errors in the default setup (<code>conformanceResourcesAreValidatedByTheSameEngine</code>).</td>
+</tr>
+<tr class="even">
+<td>Instances carrying an <code>identifier</code> are reported "slicing cannot be evaluated" against the authoring test fixture's profile.</td>
+<td>Note (1) of the same task: the fixture's <code>identifier</code> slice has no usable discriminator. A property of that fixture, not of the engine.</td>
+</tr>
+<tr class="odd">
+<td>A binding that cannot be checked offline is not reported as success.</td>
+<td>Specified in <code>conformance-validation/spec.md</code>; the severity is whatever HAPI reports; no test asserts it.</td>
+</tr>
+<tr class="even">
+<td>Snapshots of derived definitions are not refreshed after a base edit.</td>
+<td>Javadoc of <code>snapshot()</code>.</td>
+</tr>
+<tr class="odd">
+<td>The logical driver.</td>
+<td>Backed by the same machinery since <code>logical-definition-fold-in</code>, but validation, expansion and terminology on a logical model are not specified or tested for it; its snapshot generation for derived models is used by <code>store</code> (see the <a href="../foundations/logical-driver.html#storing-as-structuredefinition-json">logical driver</a>).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>Is <code>Issue.code</code> ever null? The code passes <code>getMessageId()</code> through, and the Javadoc says "or issue type"; no fallback exists in the engine, so the behaviour for messages without an id is HAPI's and unverified.</li>
+<li>Does a <code>useBaseSpec=false</code> model, or one that loads the core package as a source, still report the "type ... is not legal" message for a profile of a resource type? The task note says the fix does not cover the second case; this page did not run either.</li>
+<li><code>FhirConformanceModel</code> Javadoc states that <code>snapshot()</code> regenerates "if the differential was edited by an authoring operation"; whether editing a differential element through the Epsilon property setter should also mark the snapshot stale is not decided in the code, which does not.</li>
+<li>Which HAPI layer answers <code>isCodeSystemSupported</code> and <code>fetchValueSet</code> first when two layers could: taken from the list order and the one pinning test, not from HAPI's source.</li>
+<li>Concurrent use of <code>expand</code> and <code>contains</code> with a rebuild: unsynchronized by design, no test.</li>
+<li>No benchmark exists for chain build time, rebuild time or per-validate overhead beyond the 2026-10 spike figure.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../views/process-view.html">Process view</a>: the narrative of loading, first use, snapshots, terminology, validation and threads.</li>
+<li><a href="../views/development-view.html">Development view</a>: the deps bundle, <code>Bundle-ClassPath</code> and the three kinds of tests.</li>
+<li><a href="../views/context-view.html">Context view</a>: which network paths exist and which are opt-in.</li>
+<li><a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a> and <a href="../philosophy/design-principles.html">Design principles</a>: why conformance artefacts are model elements.</li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code> (decisions D5 to D7) and <code>specs/</code> (validation, terminology, package sources).</li>
+<li><code>bundles/org.eclipse.epsilon.emc.fhir.conformance/src/org/eclipse/epsilon/emc/fhir/conformance/doc-files/</code>: the Javadoc diagrams of the same chain.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/validation-and-terminology.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

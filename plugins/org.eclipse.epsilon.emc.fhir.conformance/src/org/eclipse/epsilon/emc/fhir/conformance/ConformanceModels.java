@@ -1,0 +1,25 @@
+package org.eclipse.epsilon.emc.fhir.conformance;
+
+import org.eclipse.epsilon.eol.models.IModel;
+import org.eclipse.epsilon.eol.models.ModelReference;
+
+/**
+ * Helpers for finding {@link FhirConformanceModel}s in a module's model repository.
+ */
+final class ConformanceModels {
+
+	private ConformanceModels() {}
+
+	/**
+	 * The model behind a {@link ModelReference}. The workflow (Ant) tasks put a reference to the
+	 * project's model, not the model itself, in a task's repository ({@code <model ref="..."/>}),
+	 * so an {@code instanceof} test on what the repository returns fails there.
+	 */
+	static IModel unwrap(IModel model) {
+		IModel current = model;
+		while (current instanceof ModelReference reference) {
+			current = reference.getTarget();
+		}
+		return current;
+	}
+}

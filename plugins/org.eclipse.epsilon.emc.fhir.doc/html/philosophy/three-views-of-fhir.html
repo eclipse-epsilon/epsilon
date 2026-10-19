@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Three views of FHIR - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="three-views-of-fhir">Three views of FHIR</h1>
+<p>FHIR is not one kind of thing. The same standard describes patient data, the rules that data must follow, and the concepts those rules are about, and people who work with it tend to mix these up. fhir-emc separates them on purpose: there is one Epsilon model type for each view. The <strong>Instance</strong> view (<code>FHIR</code>) holds resources as data. The <strong>Conformance</strong> view (<code>FHIRConformance</code>) holds the StructureDefinitions, ValueSets and CodeSystems that constrain and define those resources. The <strong>Logical</strong> view (<code>FHIRLogicalModel</code>) holds logical models, which describe a concept independently of how it is sent over the wire. Each view answers a different question, has its own element types and operations, and can be loaded into the same Epsilon program next to the others.</p>
+<p><img src="../images/diagrams/three-views-of-fhir.svg" alt="Three views of FHIR" /></p>
+<h2 id="why-three-views">Why three views</h2>
+<p>Epsilon users are used to a clean split between a model, its metamodel and the transformations between them. FHIR already has that split, but it is hidden because everything is serialised as "a FHIR resource": a Patient is a resource, a StructureDefinition is a resource, and a ValueSet is a resource. A script that treats them all alike cannot tell whether it is looking at data, at rules about data, or at a concept description. Separating the views gives each script a precise subject:</p>
+<ul>
+<li>A constraint such as "every Patient has a name" is about data, so it runs over the Instance view.</li>
+<li>A question such as "which must-support elements have no binding" is about rules, so it runs over the Conformance view.</li>
+<li>A design such as "a data dictionary row becomes a modelled element" is about concepts, so it is built in the Logical view.</li>
+</ul>
+<p>The same idea runs through the project: the driver, its operations and its tests are organised per view.</p>
+<h2 id="the-three-views">The three views</h2>
+<table>
+<thead>
+<tr class="header">
+<th>View</th>
+<th>Question it answers</th>
+<th>What the elements are</th>
+<th>Driver (model type)</th>
+<th>Typical operations</th>
+<th>Typical output</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Instance</td>
+<td>What is the data?</td>
+<td>HAPI resources and datatypes: <code>Patient</code>, <code>Observation</code>, ...</td>
+<td><code>FHIR</code> (<code>FhirModel</code>)</td>
+<td><code>allInstances()</code>, property navigation, <code>createInstance</code>, EVL constraints</td>
+<td>Findings about data, new or changed resources</td>
+</tr>
+<tr class="even">
+<td>Conformance</td>
+<td>What are the rules, and does this data obey them?</td>
+<td>HAPI conformance resources: <code>StructureDefinition</code>, <code>Profile</code>, <code>ElementDefinition</code>, <code>ValueSet</code>, <code>CodeSystem</code>, ...</td>
+<td><code>FHIRConformance</code> (<code>FhirConformanceModel</code>)</td>
+<td>navigation, <code>snapshot()</code>, <code>resolve()</code>, <code>expand()</code>, <code>contains()</code>, <code>validate()</code>, <code>evaluate()</code>, authoring (<code>createProfile</code>, <code>addElement</code>, ...)</td>
+<td>Reports, new profiles and value sets, validation issues</td>
+</tr>
+<tr class="odd">
+<td>Logical</td>
+<td>What is the concept, independent of a wire format?</td>
+<td><code>LogicalModel</code> and <code>ElementNode</code> (a <code>kind=logical</code> StructureDefinition and its elements)</td>
+<td><code>FHIRLogicalModel</code> (<code>FhirLogicalModelDriver</code>)</td>
+<td><code>addChild</code>, <code>addBackbone</code>, <code>bindTo</code>, <code>addMapping</code>, <code>declareMappingIdentity</code>, <code>storeFsh</code></td>
+<td>Logical model StructureDefinitions (JSON), FSH text</td>
+</tr>
+</tbody>
+</table>
+<h3 id="instance-view-the-fhir-driver">Instance view: the FHIR driver</h3>
+<p>The <code>FHIR</code> model type loads resources from a directory of <code>.json</code>/<code>.xml</code> files or from a FHIR server (<code>sourceType</code>, <code>directory</code>, <code>serverUrl</code>, <code>resourceTypes</code>, <code>fhirVersion</code>; see <code>FhirModel</code>). The elements are live HAPI objects, so the type names are the FHIR resource names and property names are FHIR element names. <code>Patient.allInstances()</code> returns the loaded patients, and <code>createInstance("Patient")</code> creates a new one and adds it to the model.</p>
+<pre><code>for (p in Patient.allInstances()) {
+    (p.id + &quot;: &quot; + p.name).println();
+}</code></pre>
+<p>This snippet is from the README quick start. It says nothing about which profile the data should satisfy. That is the Conformance view's job.</p>
+<h3 id="conformance-view-the-fhirconformance-driver">Conformance view: the FHIRConformance driver</h3>
+<p>The <code>FHIRConformance</code> model type loads conformance resources from a directory (<code>conformanceDirectory</code>), a package file or a published IG package (<code>packageId</code>, <code>packageVersion</code>, <code>resolveDependencies</code>). Since the HAPI re-basing the elements are live HAPI objects, not an Ecore copy. The types are the HAPI conformance resource names, plus two computed ones: <code>Profile</code> (a StructureDefinition with <code>derivation = constraint</code>) and <code>ElementDefinition</code> (alias <code>ElementDef</code>; the flattened snapshot elements, or differential elements where there is no snapshot). See <code>FhirConformanceModel</code>.</p>
+<p>What makes this view more than a reader is that it contains the FHIR library's own engines:</p>
+<ul>
+<li><code>sd.snapshot()</code> generates the snapshot with HAPI's profile utilities.</li>
+<li><code>valueSet.expand()</code> and <code>valueSet.contains(system, code)</code> use terminology resolved from the loaded packages; a remote terminology server is opt-in (<code>terminologyServer</code>).</li>
+<li><code>r.validate()</code>, <code>r.validate(profileUrl)</code> and <code>x.evaluate('fhirpath')</code> run the FHIR validator and FHIRPath engine. They apply to any HAPI resource of the model's FHIR version, including instances from the Instance view (README, "Validation and FHIRPath on a conformance model").</li>
+<li>An authoring surface builds profiles and value sets from scripts: <code>createProfile</code>, <code>createValueSet</code>, <code>include</code>, <code>addElement</code>, <code>constrain</code>, <code>bindTo</code>, <code>addSlice</code>, <code>sliceBy</code>, <code>addMapping</code> (<code>ConformanceAuthoring</code>).</li>
+</ul>
+<h3 id="logical-view-the-fhirlogicalmodel-driver">Logical view: the FHIRLogicalModel driver</h3>
+<p>A FHIR logical model is a StructureDefinition with <code>kind = logical</code>. It describes a concept (a data dictionary entry, a clinical information model, a lifecycle) using FHIR's element machinery but without being tied to any resource's wire format. The <code>FHIRLogicalModel</code> model type loads such StructureDefinitions from <code>logicalModelDirectory</code>, exposes them as <code>LogicalModel</code> objects (HAPI <code>StructureDefinition</code>s) with a tree of <code>ElementNode</code> objects (HAPI <code>ElementDefinition</code>s), and writes them back as StructureDefinition JSON with <code>store()</code>. The Logical driver has its own terse authoring operations: <code>addRoot(name, min, max)</code>, <code>addChild(name, typeCode, min, max)</code>, <code>addBackbone(name, min, max)</code> and <code>declareMappingIdentity(identity, uri, name)</code>, together with <code>bindTo(valueSetUri, strength)</code> and <code>addMapping(identity, map)</code>, which are the Conformance driver's (<code>ConformanceAuthoring</code>). <code>addRoot</code>, <code>addChild</code>, <code>addBackbone</code> and <code>declareMappingIdentity</code> exist only for logical models. <code>storeFsh(directory)</code> writes FHIR Shorthand text (<code>LogicalModelAuthoring</code>, <code>FshSerializer</code>).</p>
+<p>Properties that matter to scripts: those of HAPI's <code>StructureDefinition</code> (<code>url</code>, <code>name</code>, <code>title</code>, <code>version</code>, <code>status</code>, <code>description</code>, <code>mapping</code>, ...) plus the computed <code>rootElements</code> and <code>purpose</code>; and those of <code>ElementDefinition</code> (<code>path</code>, <code>short</code>, <code>definition</code>, <code>min</code>, <code>max</code>, <code>type</code>, <code>binding</code>, <code>mapping</code>, ...) plus the computed <code>name</code>, <code>children</code>, <code>parent</code>, <code>isBackbone</code> and the notes <code>considerations</code>/<code>comment</code>, <code>purpose</code>, <code>misuse</code>. <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a> lists the old and new names.</p>
+<p><strong>Current state.</strong> On the code in this repository, this driver is backed by live HAPI objects like the Conformance driver (<code>FhirLogicalModelDriver</code> extends <code>FhirConformanceModel</code>; the Ecore metamodel it used to have is gone). Section "How the views relate" says what is designed and what is built.</p>
+<h2 id="how-the-views-relate">How the views relate</h2>
+<pre><code>        Logical view                Conformance view              Instance view
+   (the concept, kind=logical)   (profiles, value sets, ...)     (Patient, Observation, ...)
+              |                            ^                            |
+              |  author profiles /         |  conforms to (meta.profile) |
+              +--- FSH from the concept ---+&lt;---------------------------+</code></pre>
+<p>Three relationships are worth separating, because they differ in how much the repository supports today.</p>
+<p><strong>Instances conform to profiles (supported).</strong> A resource declares the profiles it claims in <code>meta.profile</code>. With a <code>FHIRConformance</code> model that has the profile loaded, <code>resource.validate()</code> checks the resource against the profiles in its <code>meta.profile</code>, and <code>resource.validate(profileUrl)</code> checks it against a named profile as well. A <code>profileUrl</code> that is not loaded reports an error rather than passing. This is the bridge from the Instance view to the Conformance view, and it is covered by tests (<code>ConformanceValidationTest</code>, including an EVL scenario).</p>
+<p><strong>Logical models and profiles share a representation (supported in the data and in the tooling).</strong> A logical model definition and a profile are both StructureDefinitions built from ElementDefinitions. That is why the Conformance and Logical views look alike, and why the <code>fhir-views-on-library</code> change proposed folding the logical definition layer into the conformance machinery. That is built (<code>logical-definition-fold-in</code>): the Logical driver uses the conformance machinery for loading, element navigation and snapshot generation, and has its own authoring operations for building definitions.</p>
+<p><strong>Logical models as the source of profiles and FSH (partly supported).</strong> What exists today is the following.</p>
+<ul>
+<li>Authoring a logical model from external data by ETL, then <code>store()</code> (StructureDefinition JSON) and <code>storeFsh()</code> (FSH). The example <code>examples/logical-model-from-csv</code> does this from a CSV data dictionary.</li>
+<li>Mapping declarations. <code>declareMappingIdentity</code> and <code>addMapping</code> record, as StructureDefinition <code>mapping</code> entries, which external path each element corresponds to (for example a FHIR path). They are descriptive data that scripts can read; the repository has no operation that executes them.</li>
+</ul>
+<p>What does <strong>not</strong> exist yet:</p>
+<ul>
+<li>Instantiating a logical model (creating an example of the concept and validating it against its own definition). <code>logical-model-instantiation</code> designs this as a schema-driven element graph with <code>createInstance</code>, validation and serialisation; no implementation task is done (only the throwaway spikes, tasks 1.1 to 1.3 in its <code>tasks.md</code>, are ticked).</li>
+<li>Transforming a logical instance to a concrete FHIR resource. The same design proposes this as an EOL operation driven by StructureMaps (option B). A path-based transform derived from the <code>mapping</code> declarations was considered and rejected. It is designed only.</li>
+<li>A built-in operation that turns a logical model into a profile. A script can do it with the Conformance authoring operations, but nothing generates it for you.</li>
+</ul>
+<h2 id="one-example-through-all-three-views">One example through all three views</h2>
+<p>Take a patient summary: a patient with a family name, a given name and a gender.</p>
+<h3 id="logical-the-concept">Logical: the concept</h3>
+<p>The concept "patient summary" is modelled once, in terms of its content. This is a hand-written illustration, not an excerpt. It uses the same operations as <code>examples/logical-model-from-csv/dak-to-logical-model.etl</code> (an ETL whose target is a <code>FHIRLogicalModel</code> model), which builds its children from CSV rows in a loop and sets more properties (such as <code>title</code>, <code>status</code> and <code>description</code>):</p>
+<pre><code>rule Activity2LogicalModel
+    transform firstRow : Source!Row
+    to lm : Target!LogicalModel {
+
+    var activity = firstRow.Activity;
+    lm.url = &quot;http://example.org/StructureDefinition/&quot; + activity;
+    lm.name = activity;
+    lm.declareMappingIdentity(&quot;fhir&quot;, &quot;http://hl7.org/fhir&quot;, &quot;FHIR Resource Mapping&quot;);
+
+    var root = lm.addRoot(activity, 0, &quot;*&quot;);
+
+    var family = root.addChild(&quot;familyName&quot;, &quot;string&quot;, 1, &quot;1&quot;);
+    family.addMapping(&quot;fhir&quot;, &quot;Patient.name.family&quot;);
+    var gender = root.addChild(&quot;gender&quot;, &quot;code&quot;, 0, &quot;1&quot;);
+    gender.bindTo(&quot;http://hl7.org/fhir/ValueSet/administrative-gender&quot;, &quot;required&quot;);
+}</code></pre>
+<p><code>addRoot</code>, <code>addChild</code>, <code>bindTo</code>, <code>addMapping</code> and <code>declareMappingIdentity</code> are the operations of <code>LogicalModelAuthoring</code> and <code>ConformanceAuthoring</code>. The element <code>familyName</code> says what the concept needs, and its mapping records where the data lives in FHIR. The model can be written out as StructureDefinition JSON and, with <code>storeFsh</code>, as FSH.</p>
+<h3 id="conformance-the-rules-for-the-wire-format">Conformance: the rules for the wire format</h3>
+<p>The rules for a concrete Patient resource are a profile. This is the authoring sequence tested in <code>ConformanceAuthoringTest.throughEol</code> (URLs shortened here):</p>
+<pre><code>var p = &#39;http://example.org/StructureDefinition/PatientSummary&#39;
+        .createProfile(&#39;http://hl7.org/fhir/StructureDefinition/Patient&#39;);
+var name = p.addElement(&#39;Patient.name&#39;);
+name.constrain(1, &#39;*&#39;);
+name.addElement(&#39;family&#39;).constrain(1, 1);
+p.addElement(&#39;Patient.gender&#39;).bindTo(&#39;http://example.org/ValueSet/gender&#39;, &#39;required&#39;);</code></pre>
+<p>The profile is a HAPI <code>StructureDefinition</code> in the Conformance model. <code>p.snapshot()</code> produces its snapshot, and it can be reported on with <code>Profile.allInstances()</code> and <code>ElementDefinition.allInstances()</code>.</p>
+<h3 id="instance-the-data">Instance: the data</h3>
+<p>The data is an ordinary Patient resource, loaded or created through the <code>FHIR</code> model:</p>
+<pre><code>var p = new Patient;</code></pre>
+<p>(or <code>Patient.allInstances()</code> for loaded files). Whether it is valid is a question across views: with the Conformance model in the same program,</p>
+<pre><code>context Patient {
+  critique ConformsToPatientSummary {
+    check : self.validate(&#39;http://example.org/StructureDefinition/PatientSummary&#39;)
+              .select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;).isEmpty()
+  }
+}</code></pre>
+<p>This is the README's <code>ConformsToProfile</code> idiom (README, "Validation and FHIRPath on a conformance model"), with <code>'http://example.org/StructureDefinition/PatientSummary'</code> as the profile. The same example appears three times, each time as the kind of thing that view holds: a concept, a set of rules, a piece of data.</p>
+<h2 id="when-to-use-which-view-and-when-to-combine-them">When to use which view, and when to combine them</h2>
+<table>
+<thead>
+<tr class="header">
+<th>You want to...</th>
+<th>Use</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Check, query or edit clinical data</td>
+<td>Instance</td>
+<td>EOL/EVL over resources.</td>
+</tr>
+<tr class="even">
+<td>Check that data conforms to a profile</td>
+<td>Instance + Conformance</td>
+<td><code>validate(profileUrl)</code> needs the profile loaded in a <code>FHIRConformance</code> model.</td>
+</tr>
+<tr class="odd">
+<td>Analyse profiles, bindings, value sets, code systems across an IG</td>
+<td>Conformance</td>
+<td><code>examples/conformance-reporting</code> (EGL, EOL).</td>
+</tr>
+<tr class="even">
+<td>Author or generate profiles and value sets</td>
+<td>Conformance</td>
+<td><code>createProfile</code>, <code>addElement</code>, <code>constrain</code>, <code>bindTo</code>, ...</td>
+</tr>
+<tr class="odd">
+<td>Build a conceptual model from a data dictionary, CSV or other model</td>
+<td>Logical</td>
+<td>ETL into a <code>FHIRLogicalModel</code> target; <code>store()</code> for JSON, <code>storeFsh()</code> for FSH.</td>
+</tr>
+<tr class="even">
+<td>Generate FSH</td>
+<td>Logical</td>
+<td>Today via <code>storeFsh</code> on the logical driver.</td>
+</tr>
+<tr class="odd">
+<td>Generate test data from a specification</td>
+<td>Instance (with another model as source)</td>
+<td><code>examples/au-core-patient-generation</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The combined cases are what the three-driver design is for. A single EVL or EOL program may load an Instance model and a Conformance model together and critique data against profiles. An ETL may read any model (a CSV, a UML model) and target a Logical model. Both are Epsilon's ordinary multi-model pattern.</p>
+<h2 id="where-the-views-blur-and-honest-limitations">Where the views blur, and honest limitations</h2>
+<ul>
+<li><strong>Conformance and Logical overlap in the data.</strong> Both are StructureDefinitions of different kinds. A <code>kind=logical</code> StructureDefinition loaded into the Conformance model is also a <code>StructureDefinition</code> there. The Logical driver loads only <code>kind=logical</code> ones and ignores the rest. The split is a convention of the drivers, not a split in FHIR.</li>
+<li><strong>The Logical driver has a few computed names of its own.</strong> <code>rootElements</code>, <code>name</code> (of an element), <code>children</code>, <code>parent</code>, <code>isBackbone</code> and the note properties exist on the Logical view; everything else uses the HAPI names that the Conformance view uses too (<code>snapshot.element</code>, <code>type</code>, <code>binding.valueSet</code>, <code>mapping</code>). Scripts written for the old Ecore Logical model need migrating (<a href="../foundations/migration-from-ecore-logical.html">table</a>).</li>
+<li><strong>Authoring operations are shared where they can be.</strong> <code>bindTo(valueSetUri, strength)</code> and <code>addMapping</code> are one implementation on both drivers: <code>bindTo</code> returns the element, replaces any existing binding and throws on an unknown strength. (The Ecore Logical driver returned nothing and silently turned an unknown strength into <code>required</code>.)</li>
+<li><strong>Version handling is the same.</strong> Both drivers hold R4 or R5 objects natively.</li>
+<li><strong>Operations are not visible everywhere.</strong> Operation contributors are registered through the <code>org.eclipse.epsilon.common.dt.operationContributor</code> extension point. Headless Ant tasks of Epsilon builds before 2.9.0.202610022019 need <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> first (README).</li>
+<li><strong>A profile is not a Java type.</strong> A logical type has no HAPI Java class. That is why instances of a logical model cannot be created with <code>new</code>, and why instantiation is a separate, unbuilt capability.</li>
+<li><strong>Elements are live HAPI objects.</strong> In the Instance and Conformance views, property syntax returns HAPI primitives (for example <code>profile.name</code> is a <code>StringType</code>); use the getters (<code>profile.getName()</code>) to compare as strings (README, migration notes).</li>
+</ul>
+<h3 id="not-to-be-confused-with">Not to be confused with</h3>
+<p>The openspec change <code>fhir-views-on-library</code> uses "views" for the two non-instance drivers, <code>FHIRConformance</code> and <code>FHIRLogicalModel</code>, being re-based onto the FHIR library. That is the same idea as this page (the "view drivers"). It is unrelated to FHIR's <code>ViewDefinition</code> resource or to SQL-on-FHIR views, which define tabular projections of resource data. fhir-emc does not implement <code>ViewDefinition</code>.</p>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The worked ETL excerpt is adapted from <code>examples/logical-model-from-csv</code>, which was migrated to HAPI navigation with the fold-in; the page's own snippet was not run.</li>
+<li>Logical-model instantiation (<code>createInstance</code> on a logical type, validation against its own StructureDefinition) and transformation to concrete resources are only designed. The page states them as not built; confirm before documenting any of them as features.</li>
+<li>The worked <code>new Patient</code> line follows the README's EOL style. The Instance driver's <code>createInstance("Patient")</code> is verified in <code>FhirModel</code>, but no test I found executes <code>new Patient</code> itself through EOL.</li>
+<li>I did not verify that the combined case (<code>Patient</code> from <code>FHIR</code> and a profile from <code>FHIRConformance</code> in one program, with <code>Patient</code> instances from the FHIR model) is exercised end to end by a test. The tests parse the Patient through the conformance fixture, not through a <code>FHIR</code> model. The README documents the combination.</li>
+<li>The page says the mapping declarations are not executed by the repository. I confirmed this by absence in the drivers and in the instantiation design (path-based <code>toResource</code> rejected), not by an explicit statement.</li>
+<li>Persistence of the Conformance view (writing authored profiles back to files) was not checked and is not described here.</li>
+</ul>
+<h2 id="see-also">See also</h2>
+<p>This page is about the three <em>kinds of FHIR content</em> (data, rules, concepts) and why each deserves its own model type. <a href="../philosophy/three-drivers.html">Three drivers</a> is about the three <em>implementations</em>: how they are built, which one fits a task, and how the logical driver is built on the conformance backing. Read this page first for the concepts, then that one to choose a driver. For exact properties, operations and error messages, see the <a href="../foundations/index.html">technical foundations</a>.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../philosophy/index.html">Philosophy index</a></li>
+<li><a href="../philosophy/concepts.html">Concepts</a></li>
+<li><a href="../philosophy/three-drivers.html">The three drivers</a></li>
+<li><a href="../views/index.html">Views</a></li>
+</ul>
+<p class="generated">Generated from <code>docs/philosophy/three-views-of-fhir.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

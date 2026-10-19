@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+   <extension point="org.eclipse.epsilon.eol.modelTypes">
+      <modelType name="FHIRLogicalModel" class="org.eclipse.epsilon.emc.fhir.logical.FhirLogicalModelDriver"/>
+   </extension>
+   <!-- addChild, addBackbone, addRoot, declareMappingIdentity, createLogicalModel, storeFsh. Read by Epsilon's
+        interactive launch path; headless Ant tasks need org.eclipse.epsilon.emc.fhir.FhirOperationContributors.
+        The shared authoring surface (bindTo, addMapping, ...) is registered by the conformance bundle. -->
+   <extension point="org.eclipse.epsilon.common.dt.operationContributor">
+      <operationContributor class="org.eclipse.epsilon.emc.fhir.logical.LogicalModelAuthoring"/>
+   </extension>
+   <!-- The org.eclipse.epsilon.common.dt.modelType registration (launch-configuration picker and the
+        epsilon.loadModel type= lookup) is in org.eclipse.epsilon.emc.fhir.dt, next to its dialog. -->
+</plugin>

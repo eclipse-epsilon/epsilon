@@ -1,0 +1,17 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Epsilon FHIR Conformance Model Driver
+Bundle-SymbolicName: org.eclipse.epsilon.emc.fhir.conformance;singleton:=true
+Bundle-Version: 2.10.0.qualifier
+Bundle-Vendor: Eclipse Epsilon
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-ActivationPolicy: lazy
+Require-Bundle: org.eclipse.epsilon.eol.engine,
+ org.eclipse.epsilon.emc.fhir,
+ org.eclipse.epsilon.emc.fhir.deps,
+ org.eclipse.core.runtime,
+ org.eclipse.epsilon.evl.engine;resolution:=optional
+Export-Package: org.eclipse.epsilon.emc.fhir.conformance
+Import-Package: org.junit.jupiter.api;resolution:=optional,
+ org.junit.jupiter.api.function;resolution:=optional,
+ org.opentest4j;resolution:=optional
