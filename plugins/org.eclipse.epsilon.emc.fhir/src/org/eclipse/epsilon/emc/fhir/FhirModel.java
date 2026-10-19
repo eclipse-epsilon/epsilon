@@ -330,7 +330,7 @@ public class FhirModel extends Model {
 		for (String resourceType : fhirContext.getResourceTypes()) {
 			try {
 				todo.add(fhirContext.getResourceDefinition(resourceType));
-			} catch (Exception e) { /* skip a type HAPI cannot define */ }
+			} catch (Exception | AssertionError e) { /* skip a type HAPI cannot define */ }
 		}
 		while (!todo.isEmpty()) {
 			BaseRuntimeElementDefinition<?> def = todo.poll();
@@ -348,7 +348,12 @@ public class FhirModel extends Model {
 					try {
 						BaseRuntimeElementDefinition<?> next = child.getChildByName(childName);
 						if (next != null) todo.add(next);
-					} catch (Exception ex) { /* not every child name resolves */ }
+					} catch (Exception | AssertionError ex) {
+						// not every child name resolves: HAPI's RuntimeChildChoiceDefinition.getChildByName
+						// uses an assert, so with assertions enabled (-ea, the default under Maven surefire
+						// and Eclipse's JUnit launcher) it throws an AssertionError, which is an Error and
+						// not an Exception
+					}
 				}
 			}
 		}
