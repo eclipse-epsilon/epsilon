@@ -46,51 +46,51 @@ Known open failures: 5 `FhirEnumLiteralTest` methods fail in the Epsilon runtime
 fhir-emc build — a driver/HAPI-under-OSGi issue under investigation, not a test
 defect. See `task-7.3-and-enum-investigation.md`.
 
-### Extended (disabled by default)
+### Extended tests — currently maintained in the fhir-emc repo, not in this branch
 
-Logical, conformance, `.osgi` and `.ui` tests are **off by default** because they
-need the FHIR package cache, or a display. They are still compiled in every
-build and must be kept working. Enable them with one switch:
+The extended coverage — the **logical**, **conformance**, `.osgi` and `.ui`
+tests — is **not part of this Epsilon branch yet.** It is written in **JUnit 5**,
+and Epsilon's target platform currently provides **JUnit 4 only** (no Jupiter /
+JUnit Platform), so those bundles cannot compile or run in the Epsilon reactor
+today.
+
+For now they stay in the fhir-emc repository, where JUnit 5 is available, and are
+run there:
 ```
--Dfhir.extended.tests=true     (or the Maven profile: -P fhir-extended-tests)
+cd ~/git/fhir-emc
+./ci/populate-fhir-package-cache.sh                     # logical/conformance/osgi need the FHIR package cache
+mvn -f bundles/org.eclipse.epsilon.emc.fhir.logical verify
+mvn -f bundles/org.eclipse.epsilon.emc.fhir.conformance verify
+mvn -f tests/org.eclipse.epsilon.emc.fhir.osgi verify
+xvfb-run -a mvn -P ui-tests -f tests/org.eclipse.epsilon.emc.fhir.ui verify   # .ui needs a display
 ```
-When the switch is off, each extended test skips itself with a message saying
-why (package cache / display) and how to enable it.
 
-> Status: the extended bundles stay on **JUnit 5** and run through a separate
-> gated JUnit-Platform execution. This requires JUnit 5 + the JUnit Platform in
-> Epsilon's target platform, which is **not yet present** (see
-> `task-7.3-and-enum-investigation.md`). Until the target platform is updated,
-> the extended bundles cannot be wired into the Epsilon reactor.
+**Plan:** the first Epsilon PR ships the default set only (core driver + `dt`
+settings, JUnit 4) plus this README. Once it is decided whether Epsilon accepts
+JUnit 5 + the JUnit Platform in its target platform, the extended bundles will be
+moved here in a second PR, gated behind a single switch
+(`-Dfhir.extended.tests=true` / Maven profile `fhir-extended-tests`) so the
+package-cache / Docker / display dependencies stay out of the default CI. That
+switch design is recorded in the openspec change
+(`task-7.3-and-enum-investigation.md`); it is not applied in this branch.
 
-#### FHIR package cache
-Logical, conformance and `.osgi` read FHIR core packages from the local package
-cache (`$FHIR_PACKAGE_CACHE`, default `~/.fhir/packages`). Populate it first
-(needs network):
-```
-~/git/fhir-emc/ci/populate-fhir-package-cache.sh
-```
-(The package list is `~/git/fhir-emc/ci/fhir-packages.txt`.)
-
-#### `.ui`
-Needs only a display; run under `xvfb-run`.
-
-### Integration tests (`.it`) — live in the fhir-emc repo, not here
+### Integration tests (`.it`) — also in the fhir-emc repo
 
 The Testcontainers-based integration tests (`org.eclipse.epsilon.emc.fhir.it`)
-are **intentionally not ported** into Epsilon: they vendor 11 Testcontainers /
+are **intentionally not brought into Epsilon**: they vendor 11 Testcontainers /
 docker-java jars and need Docker at runtime, which would add libraries to the
-Eclipse IP review. They remain in the fhir-emc repository and are run there:
+Eclipse IP review. They stay in the fhir-emc repository and are run there:
 ```
 cd ~/git/fhir-emc
 mvn -f tests/org.eclipse.epsilon.emc.fhir.it verify   # needs Docker
 ```
-The driver's own `FhirServerIntegrationTest` (in the core bundle) self-skips
-unless `FHIR_SERVER_URL` is set, so it is safe in the default run.
+The driver's own `FhirServerIntegrationTest` (in the core bundle that *is* in
+this branch) self-skips unless `FHIR_SERVER_URL` is set, so it is safe in the
+default run.
 
 ## Support statement
 
 The extended tests (logical, conformance, `.osgi`, `.ui`) are **supported** and
-must be kept compiling and passing when enabled. Do not delete or permanently
-disable them; the default-off switch is only to keep the network/Docker/display
-dependencies out of the standard CI, not to abandon the coverage.
+kept working in the fhir-emc repo. They are not abandoned: the intent is to bring
+them into Epsilon behind the default-off switch once JUnit 5 is available in the
+target platform. Do not delete them.
