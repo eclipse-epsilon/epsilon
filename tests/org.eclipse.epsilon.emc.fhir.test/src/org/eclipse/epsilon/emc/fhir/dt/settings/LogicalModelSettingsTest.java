@@ -11,12 +11,12 @@
  ******************************************************************************/
 package org.eclipse.epsilon.emc.fhir.dt.settings;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
 import java.util.List;
 
 import org.eclipse.epsilon.common.util.StringProperties;
-import org.junit.jupiter.api.Test;
+import org.junit.Test;
 
 public class LogicalModelSettingsTest {
 
@@ -31,7 +31,7 @@ public class LogicalModelSettingsTest {
 	}
 
 	private static Problem only(List<Problem> problems) {
-		assertEquals(1, problems.size(), problems.toString());
+		assertEquals(problems.toString(), 1, problems.size());
 		return problems.get(0);
 	}
 

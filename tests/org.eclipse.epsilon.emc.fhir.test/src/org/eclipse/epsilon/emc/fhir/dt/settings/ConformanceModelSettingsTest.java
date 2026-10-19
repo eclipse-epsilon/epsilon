@@ -11,12 +11,12 @@
  ******************************************************************************/
 package org.eclipse.epsilon.emc.fhir.dt.settings;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
 import java.util.List;
 
 import org.eclipse.epsilon.common.util.StringProperties;
-import org.junit.jupiter.api.Test;
+import org.junit.Test;
 
 public class ConformanceModelSettingsTest {
 
@@ -31,7 +31,7 @@ public class ConformanceModelSettingsTest {
 	}
 
 	private static Problem only(List<Problem> problems) {
-		assertEquals(1, problems.size(), problems.toString());
+		assertEquals(problems.toString(), 1, problems.size());
 		return problems.get(0);
 	}
 
@@ -68,7 +68,7 @@ public class ConformanceModelSettingsTest {
 		out.put("terminologyServer", "stale");
 		of("conformanceDirectory", "/c", "terminologyServer", "", "packageId", " ").toProperties(out);
 		for (String key : new String[] { "terminologyServer", "packageId", "packageVersion", "packageFile", "packageIds" }) {
-			assertFalse(out.containsKey(key), key);
+			assertFalse(key, out.containsKey(key));
 		}
 		assertEquals("/c", out.getProperty("conformanceDirectory"));
 		assertEquals("true", out.getProperty("useBaseSpec"));
@@ -88,7 +88,7 @@ public class ConformanceModelSettingsTest {
 		assertTrue(p.message().contains("At least one source"));
 		for (String[] source : new String[][] { { "conformanceDirectory", "/c" }, { "packageFile", "/p.tgz" },
 				{ "packageId", "x" }, { "packageIds", "x#1" } }) {
-			assertTrue(of(source).validate().isEmpty(), source[0]);
+			assertTrue(source[0], of(source).validate().isEmpty());
 		}
 	}
 
@@ -127,9 +127,9 @@ public class ConformanceModelSettingsTest {
 	public void terminologyServerMustBeAnHttpUrlWhenSet() {
 		for (String bad : new String[] { "tx.example.org/fhir", "ftp://tx/fhir", "http://" }) {
 			Problem p = only(of("conformanceDirectory", "/c", "terminologyServer", bad).validate());
-			assertEquals("terminologyServer", p.property(), bad);
-			assertTrue(p.isError(), bad);
-			assertFalse(p.enforcedByDriver(), bad);
+			assertEquals(bad, "terminologyServer", p.property());
+			assertTrue(bad, p.isError());
+			assertFalse(bad, p.enforcedByDriver());
 		}
 		assertTrue(of("conformanceDirectory", "/c", "terminologyServer", "https://tx.example.org/fhir").validate().isEmpty());
 		assertTrue(of("conformanceDirectory", "/c", "terminologyServer", "").validate().isEmpty());

@@ -16,6 +16,10 @@ import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 import org.junit.runners.Suite.SuiteClasses;
 
+import org.eclipse.epsilon.emc.fhir.dt.settings.FhirModelSettingsTest;
+import org.eclipse.epsilon.emc.fhir.dt.settings.LogicalModelSettingsTest;
+import org.eclipse.epsilon.emc.fhir.dt.settings.ConformanceModelSettingsTest;
+
 @RunWith(Suite.class)
 @SuiteClasses({
 	FhirModelTest.class,
@@ -26,7 +30,10 @@ import org.junit.runners.Suite.SuiteClasses;
 	FhirEnumLiteralTest.class,
 	FhirTypeResolverTest.class,
 	FhirValidationTest.class,
-	FhirServerIntegrationTest.class
+	FhirServerIntegrationTest.class,
+	FhirModelSettingsTest.class,
+	LogicalModelSettingsTest.class,
+	ConformanceModelSettingsTest.class
 })
 public class FhirTestSuite {
 

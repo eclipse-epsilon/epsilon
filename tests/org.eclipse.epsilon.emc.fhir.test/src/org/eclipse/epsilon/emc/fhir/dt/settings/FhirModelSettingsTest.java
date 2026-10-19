@@ -11,12 +11,12 @@
  ******************************************************************************/
 package org.eclipse.epsilon.emc.fhir.dt.settings;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
 import java.util.List;
 
 import org.eclipse.epsilon.common.util.StringProperties;
-import org.junit.jupiter.api.Test;
+import org.junit.Test;
 
 public class FhirModelSettingsTest {
 
@@ -27,7 +27,7 @@ public class FhirModelSettingsTest {
 	}
 
 	private static Problem only(List<Problem> problems) {
-		assertEquals(1, problems.size(), problems.toString());
+		assertEquals(problems.toString(), 1, problems.size());
 		return problems.get(0);
 	}
 
@@ -77,11 +77,11 @@ public class FhirModelSettingsTest {
 		assertTrue(missing.message().toLowerCase().contains("server url"));
 		for (String bad : new String[] { "localhost:8080/fhir", "ftp://host/fhir", "http://", "not a url", "/just/a/path" }) {
 			Problem p = only(FhirModelSettings.fromProperties(props("sourceType", "server", "serverUrl", bad)).validate());
-			assertEquals("serverUrl", p.property(), bad);
-			assertTrue(p.isError(), bad);
+			assertEquals(bad, "serverUrl", p.property());
+			assertTrue(bad, p.isError());
 		}
 		for (String good : new String[] { "http://localhost:8080/fhir", "https://r4.example.org/fhir", "HTTP://EXAMPLE.ORG/fhir" }) {
-			assertTrue(FhirModelSettings.fromProperties(props("sourceType", "server", "serverUrl", good)).validate().isEmpty(), good);
+			assertTrue(good, FhirModelSettings.fromProperties(props("sourceType", "server", "serverUrl", good)).validate().isEmpty());
 		}
 	}
 
@@ -128,6 +128,6 @@ public class FhirModelSettingsTest {
 	@Test
 	public void noRuleIsEnforcedByTheDriver() {
 		FhirModelSettings.fromProperties(props("sourceType", "server", "fhirVersion", "R3")).validate()
-			.forEach(p -> assertFalse(p.enforcedByDriver(), p.toString()));
+			.forEach(p -> assertFalse(p.toString(), p.enforcedByDriver()));
 	}
 }
