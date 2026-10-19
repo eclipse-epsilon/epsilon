@@ -2,7 +2,6 @@ package org.eclipse.epsilon.emc.fhir.test;
 
 import static org.junit.Assert.*;
 
-import java.io.File;
 import java.util.Collection;
 
 import org.eclipse.epsilon.emc.fhir.FhirModel;
@@ -17,7 +16,6 @@ import org.junit.Test;
 public class FhirModelTest {
 
 	private FhirModel model;
-	private static final String RESOURCES_DIR = "resources";
 
 	@Before
 	public void setUp() throws Exception {
@@ -145,10 +143,6 @@ public class FhirModelTest {
 	}
 
 	private String getResourcesPath() {
-		File f = new File(RESOURCES_DIR);
-		if (f.exists()) return f.getAbsolutePath();
-		// Try relative to project
-		f = new File("bundles/org.eclipse.epsilon.emc.fhir.test/" + RESOURCES_DIR);
-		return f.getAbsolutePath();
+		return FhirTestResources.dir();
 	}
 }

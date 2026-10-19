@@ -2,7 +2,6 @@ package org.eclipse.epsilon.emc.fhir.test;
 
 import static org.junit.Assert.*;
 
-import java.io.File;
 import java.util.Collection;
 
 import org.eclipse.epsilon.emc.fhir.FhirModel;
@@ -27,9 +26,7 @@ public class FhirMultiValuedPropertyTest {
 		model = new FhirModel();
 		model.setName("FHIR");
 		model.setFhirVersion("R4");
-		File f = new File("resources");
-		if (!f.exists()) f = new File("bundles/org.eclipse.epsilon.emc.fhir.test/resources");
-		model.setDirectory(f.getAbsolutePath());
+		model.setDirectory(FhirTestResources.dir());
 		model.load();
 	}
 

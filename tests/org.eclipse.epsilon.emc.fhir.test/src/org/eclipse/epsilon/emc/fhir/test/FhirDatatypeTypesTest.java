@@ -2,7 +2,6 @@ package org.eclipse.epsilon.emc.fhir.test;
 
 import static org.junit.Assert.*;
 
-import java.io.File;
 
 import org.eclipse.epsilon.emc.fhir.FhirModel;
 import org.eclipse.epsilon.eol.EolModule;
@@ -21,9 +20,7 @@ public class FhirDatatypeTypesTest {
 		model = new FhirModel();
 		model.setName("FHIR");
 		model.setFhirVersion(version);
-		File f = new File("resources");
-		if (!f.exists()) f = new File("bundles/org.eclipse.epsilon.emc.fhir.test/resources");
-		model.setDirectory(f.getAbsolutePath());
+		model.setDirectory(FhirTestResources.dir());
 		model.load();
 		return model;
 	}

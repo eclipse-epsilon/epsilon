@@ -2,7 +2,6 @@ package org.eclipse.epsilon.emc.fhir.test;
 
 import static org.junit.Assert.*;
 
-import java.io.File;
 
 import org.eclipse.epsilon.emc.fhir.FhirModel;
 import org.eclipse.epsilon.emc.fhir.FhirPropertyGetter;
@@ -107,9 +106,6 @@ public class FhirPropertyTest {
 	}
 
 	private String getResourcesPath() {
-		File f = new File("resources");
-		if (f.exists()) return f.getAbsolutePath();
-		f = new File("bundles/org.eclipse.epsilon.emc.fhir.test/resources");
-		return f.getAbsolutePath();
+		return FhirTestResources.dir();
 	}
 }
