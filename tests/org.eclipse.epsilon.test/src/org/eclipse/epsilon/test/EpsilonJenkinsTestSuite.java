@@ -21,6 +21,7 @@ import org.eclipse.epsilon.egx.engine.test.acceptance.EgxAcceptanceTestSuite;
 import org.eclipse.epsilon.emc.bibtex.BibtexModelTestSuite;
 import org.eclipse.epsilon.emc.csv.test.CsvModelTestSuite;
 import org.eclipse.epsilon.emc.emf.test.EmfTestSuite;
+import org.eclipse.epsilon.emc.fhir.test.FhirTestSuite;
 import org.eclipse.epsilon.emc.graphml.tests.GraphmlTestSuite;
 import org.eclipse.epsilon.emc.hutn.test.HutnEmcDriverTestSuite;
 import org.eclipse.epsilon.emc.json.tests.JSONModelTestSuite;
@@ -87,6 +88,7 @@ import junit.framework.Test;
 	EplAcceptanceTestSuite.class,
 	PlainXmlTestSuite.class,
 	YamlTestSuite.class,
+	FhirTestSuite.class,
 	BibtexModelTestSuite.class,
 	GraphmlTestSuite.class,
 	EmfTestSuite.class,
