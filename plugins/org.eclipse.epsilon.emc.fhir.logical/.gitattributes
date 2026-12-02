@@ -1,0 +1,3 @@
+# The golden files are compared byte for byte with generated output, which uses LF.
+# Keep them LF on every platform (Windows checkouts would otherwise get CRLF).
+test-resources/logical-golden/** text eol=lf

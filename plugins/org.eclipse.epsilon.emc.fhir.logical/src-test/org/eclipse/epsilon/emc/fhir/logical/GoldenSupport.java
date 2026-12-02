@@ -38,7 +38,7 @@ final class GoldenSupport {
 	static final String UPDATE_PROPERTY = "golden.update";
 
 	static final String REGENERATE_HINT = "If this change of output is intended, regenerate the golden files with\n"
-			+ "  mvn -B -pl bundles/org.eclipse.epsilon.emc.fhir.logical -am test -Dgolden.update=true\n"
+			+ "  mvn -B -pl plugins/org.eclipse.epsilon.emc.fhir.logical -am verify -Dgolden.update=true\n"
 			+ "and review the resulting 'git diff' on test-resources/logical-golden/expected before committing.\n"
 			+ "Do not edit golden files by hand to make a test pass: a diff there is a behaviour change.";
 
