@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.eclipse.epsilon</groupId>
+    <artifactId>tests</artifactId>
+    <version>2.10.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>org.eclipse.epsilon.emc.fhir.ui.test</artifactId>
+  <packaging>eclipse-test-plugin</packaging>
+
+  <!-- JUnit 5 tests of the FHIR model configuration dialogs, run in a real workbench. They need a
+       display, so this module is only in the reactor under the fhir-ui-tests profile:
+         xvfb-run -a mvn -B -P fhir-ui-tests verify -pl tests/org.eclipse.epsilon.emc.fhir.ui.test -am
+       The screenshot generator (*Generator) writes the documentation PNGs and is excluded here. -->
+  <properties>
+    <fhir.ui.includes>**/*Test.class</fhir.ui.includes>
+    <fhir.screenshot.dir>${project.build.directory}/screenshots</fhir.screenshot.dir>
+  </properties>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.eclipse.tycho</groupId>
+        <artifactId>tycho-surefire-plugin</artifactId>
+        <version>${tycho.version}</version>
+        <configuration>
+          <useUIHarness>true</useUIHarness>
+          <useUIThread>true</useUIThread>
+          <includes>
+            <include>${fhir.ui.includes}</include>
+          </includes>
+          <systemProperties>
+            <fhir.screenshot.dir>${fhir.screenshot.dir}</fhir.screenshot.dir>
+          </systemProperties>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

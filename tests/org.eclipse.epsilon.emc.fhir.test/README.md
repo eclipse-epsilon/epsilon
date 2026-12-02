@@ -41,40 +41,47 @@ mvn -f tests/org.eclipse.epsilon.test surefire:test -P unit
 # plugged (SWT/Equinox, needs a display)
 xvfb-run -a mvn -f tests/org.eclipse.epsilon.test verify -P plugged
 ```
-Known open failures: 5 `FhirEnumLiteralTest` methods fail in the Epsilon runtime
-(`Can't find child 'extensionExtension'`) though they pass in the standalone
-fhir-emc build — a driver/HAPI-under-OSGi issue under investigation, not a test
-defect. See `task-7.3-and-enum-investigation.md`.
+All `FhirEnumLiteralTest` methods now pass in the Epsilon runtime (the earlier
+`Can't find child 'extensionExtension'` failures were fixed by tolerating HAPI's
+assertion when resolving enum factories under `-ea`).
 
-### Extended tests — currently maintained in the fhir-emc repo, not in this branch
+### Extended tests (JUnit 5)
 
-The extended coverage — the **logical**, **conformance**, `.osgi` and `.ui`
-tests — is **not part of this Epsilon branch yet.** It is written in **JUnit 5**,
-and Epsilon's target platform currently provides **JUnit 4 only** (no Jupiter /
-JUnit Platform), so those bundles cannot compile or run in the Epsilon reactor
-today.
+The logical, conformance, OSGi and UI tests are written in **JUnit 5 (Jupiter)**.
+JUnit 4 and JUnit 5 sit side by side: the existing Epsilon suites are unchanged.
 
-For now they stay in the fhir-emc repository, where JUnit 5 is available, and are
-run there:
+| Group | Where | How it runs | Needs |
+|-------|-------|-------------|-------|
+| Logical model driver | `plugins/org.eclipse.epsilon.emc.fhir.logical/src-test` | `maven-surefire-plugin` in the `test` phase of the normal build | FHIR package cache |
+| Conformance model driver | `plugins/org.eclipse.epsilon.emc.fhir.conformance/src-test` | same | FHIR package cache |
+| OSGi | `tests/org.eclipse.epsilon.emc.fhir.osgi.test` | `tycho-surefire-plugin` inside Equinox, in the normal build | FHIR package cache |
+| UI dialogs | `tests/org.eclipse.epsilon.emc.fhir.ui.test` | `tycho-surefire-plugin` with the UI harness, profile `fhir-ui-tests` only | a display |
+
+The two driver bundles follow Tycho's documented layout for plain unit tests in an
+`eclipse-plugin` (see [Testing Bundles](https://tycho.eclipseprojects.io/doc/latest/TestingBundles.html)):
+a test source folder `src-test` marked `test=true` in `.classpath`, the
+`JUNIT_CONTAINER/5` classpath container, and an execution of `maven-surefire-plugin:test`
+with the `surefire-junit-platform` provider selected explicitly. The JUnit 5 bundles come
+from the 2026-06 release repository. Hamcrest 2.2 is added to the target platform because
+Tycho's JUnit 5 container needs `org.hamcrest` [2,3) and the release repository has 3.0.
+
+**FHIR package cache.** The logical, conformance and OSGi tests read FHIR packages
+(R4 and R5 core, AU Core and others) from `~/.fhir/packages`. Fill it once before
+building:
 ```
-cd ~/git/fhir-emc
-./ci/populate-fhir-package-cache.sh                     # logical/conformance/osgi need the FHIR package cache
-mvn -f bundles/org.eclipse.epsilon.emc.fhir.logical verify
-mvn -f bundles/org.eclipse.epsilon.emc.fhir.conformance verify
-mvn -f tests/org.eclipse.epsilon.emc.fhir.osgi verify
-xvfb-run -a mvn -P ui-tests -f tests/org.eclipse.epsilon.emc.fhir.ui verify   # .ui needs a display
+bash tests/org.eclipse.epsilon.emc.fhir.test/scripts/populate-fhir-package-cache.sh
+```
+The list is in `scripts/fhir-packages.txt` (about 170 MB, from `packages.fhir.org`).
+The GitHub workflow and the Jenkinsfile run this script before the build.
+
+Commands:
+```
+mvn -pl plugins/org.eclipse.epsilon.emc.fhir.logical,plugins/org.eclipse.epsilon.emc.fhir.conformance -am verify
+mvn -pl tests/org.eclipse.epsilon.emc.fhir.osgi.test -am verify
+xvfb-run -a mvn -P fhir-ui-tests -pl tests/org.eclipse.epsilon.emc.fhir.ui.test -am verify
 ```
 
-**Plan:** the first Epsilon PR ships the default set only (core driver + `dt`
-settings, JUnit 4) plus this README. Once it is decided whether Epsilon accepts
-JUnit 5 + the JUnit Platform in its target platform, the extended bundles will be
-moved here in a second PR, gated behind a single switch
-(`-Dfhir.extended.tests=true` / Maven profile `fhir-extended-tests`) so the
-package-cache / Docker / display dependencies stay out of the default CI. That
-switch design is recorded in the openspec change
-(`task-7.3-and-enum-investigation.md`); it is not applied in this branch.
-
-### Integration tests (`.it`) — also in the fhir-emc repo
+### Integration tests (`.it`) — in the fhir-emc repo
 
 The Testcontainers-based integration tests (`org.eclipse.epsilon.emc.fhir.it`)
 are **intentionally not brought into Epsilon**: they vendor 11 Testcontainers /
@@ -90,7 +97,5 @@ default run.
 
 ## Support statement
 
-The extended tests (logical, conformance, `.osgi`, `.ui`) are **supported** and
-kept working in the fhir-emc repo. They are not abandoned: the intent is to bring
-them into Epsilon behind the default-off switch once JUnit 5 is available in the
-target platform. Do not delete them.
+All the test groups above are supported. Only the Docker-based `.it` tests stay in
+the fhir-emc repository, for the reason given above.

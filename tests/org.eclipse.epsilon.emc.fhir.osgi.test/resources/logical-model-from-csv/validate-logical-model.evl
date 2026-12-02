@@ -1,0 +1,54 @@
+// EVL: Validate generated FHIR Logical Models.
+// Demonstrates using EVL constraints over the HAPI-backed logical model:
+// LogicalModel is a StructureDefinition of kind=logical and ElementNode an
+// ElementDefinition of such a definition. Primitive values are read through
+// the HAPI getters (getUrl(), getMin(), ...), which return plain Java values.
+
+context LogicalModel {
+    constraint HasUrl {
+        check: self.getUrl() <> null and self.getUrl().trim().length() > 0
+        message: "Logical model '" + self.getName() + "' must have a canonical URL"
+    }
+    
+    constraint HasRootElement {
+        check: self.rootElements.size() > 0
+        message: "Logical model '" + self.getName() + "' must have at least one root element"
+    }
+    
+    constraint HasMappingDeclaration {
+        check: self.getMapping().size() > 0
+        message: "Logical model '" + self.getName() + "' should declare at least one mapping identity"
+    }
+}
+
+context ElementNode {
+    constraint HasType {
+        check: self.getType().size() > 0 or self.children.size() > 0
+        message: "Element '" + self.getPath() + "' must have a type or children"
+    }
+    
+    constraint ValidCardinality {
+        check: self.getMin() >= 0 and 
+               (self.getMax() = "*" or self.getMax().asInteger() >= self.getMin())
+        message: "Element '" + self.getPath() + "' has invalid cardinality: " 
+            + self.getMin() + ".." + self.getMax()
+    }
+    
+    constraint BackboneHasChildren {
+        guard: self.isBackbone()
+        check: self.children.size() > 0
+        message: "Backbone element '" + self.getPath() + "' must have child elements"
+    }
+    
+    constraint CodedElementHasBinding {
+        guard: self.getType().exists(t | t.getCode() = "CodeableConcept" or t.getCode() = "code" or t.getCode() = "Coding")
+        check: self.hasBinding()
+        message: "Coded element '" + self.getPath() + "' should have a terminology binding"
+    }
+    
+    constraint RequiredBindingHasValueSet {
+        guard: self.hasBinding() and self.getBinding().hasStrength() and self.getBinding().getStrength().toCode() = "required"
+        check: self.getBinding().getValueSet() <> null and self.getBinding().getValueSet().trim().length() > 0
+        message: "Required binding on '" + self.getPath() + "' must specify a ValueSet URL"
+    }
+}
