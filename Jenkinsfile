@@ -46,6 +46,8 @@ pipeline {
               }
             } 
             steps {
+              /* The FHIR EMC unit tests read FHIR packages from ~/.fhir/packages. */
+              sh 'bash tests/org.eclipse.epsilon.emc.fhir.test/scripts/populate-fhir-package-cache.sh'
               /* We need the Jena uber-JAR to be locally installed (and the plain
                * Maven parent POM) to resolve the Tycho target platform. */
               sh '''

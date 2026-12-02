@@ -30,6 +30,7 @@ jobs:
           azure.archive.ubuntu.com
           download.eclipse.org:443
           esm.ubuntu.com:443
+          packages.fhir.org:443
     - uses: actions/checkout@v7.0.1
     - name: Install Webkit + GTK bindings
       run: sudo apt update -yq && sudo apt-get install -yq libwebkit2gtk-4.0-dev
@@ -44,6 +45,8 @@ jobs:
         java-version: ${{ matrix.jdk }}
         distribution: 'temurin'
         cache: maven
+    - name: Populate the FHIR package cache (FHIR EMC tests)
+      run: bash tests/org.eclipse.epsilon.emc.fhir.test/scripts/populate-fhir-package-cache.sh
     - name: Build with Maven
       run: |
         bash plugins/org.eclipse.epsilon.eunit.cmp.emf/download-emf-compare.sh
@@ -54,6 +57,11 @@ jobs:
       uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3
       with:
         run: mvn --batch-mode -f tests/org.eclipse.epsilon.test verify -P plugged
+    - name: FHIR EMC dialog tests
+      if: runner.os == 'Linux'
+      uses: coactions/setup-xvfb@b6b4fcfb9f5a895edadc3bc76318fae0ac17c8b3
+      with:
+        run: mvn --batch-mode -P fhir-ui-tests -f tests/pom.xml -pl org.eclipse.epsilon.emc.fhir.ui.test verify
     - name: Full Test Suite
       run: mvn --batch-mode -f tests/org.eclipse.epsilon.test surefire:test -P unit
     - name: Standalone Maven artifacts

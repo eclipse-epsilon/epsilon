@@ -8,4 +8,28 @@
    </parent>
    <artifactId>org.eclipse.epsilon.emc.fhir.conformance</artifactId>
    <packaging>eclipse-plugin</packaging>
+   <build>
+      <testSourceDirectory>src-test</testSourceDirectory>
+      <plugins>
+         <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>${surefire.version}</version>
+            <executions>
+               <execution>
+                  <id>unit-tests</id>
+                  <goals><goal>test</goal></goals>
+               </execution>
+            </executions>
+            <dependencies>
+               <!-- Select the JUnit Platform provider explicitly; Tycho's test classpath defeats autodetection. -->
+               <dependency>
+                  <groupId>org.apache.maven.surefire</groupId>
+                  <artifactId>surefire-junit-platform</artifactId>
+                  <version>${surefire.version}</version>
+               </dependency>
+            </dependencies>
+         </plugin>
+      </plugins>
+   </build>
 </project>

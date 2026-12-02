@@ -11,7 +11,4 @@ Require-Bundle: org.eclipse.epsilon.eol.engine,
  org.eclipse.epsilon.emc.fhir.conformance,
  org.eclipse.epsilon.emc.fhir.deps,
  org.eclipse.core.runtime
-Import-Package: org.junit.jupiter.api;resolution:=optional,
- org.junit.jupiter.api.function;resolution:=optional,
- org.opentest4j;resolution:=optional
 Export-Package: org.eclipse.epsilon.emc.fhir.logical

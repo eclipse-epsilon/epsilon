@@ -18,6 +18,3 @@ Bundle-RequiredExecutionEnvironment: JavaSE-21
 Bundle-ActivationPolicy: lazy
 Export-Package: org.eclipse.epsilon.emc.fhir.dt,
  org.eclipse.epsilon.emc.fhir.dt.settings
-Import-Package: org.junit.jupiter.api;resolution:=optional,
- org.junit.jupiter.api.function;resolution:=optional,
- org.opentest4j;resolution:=optional
