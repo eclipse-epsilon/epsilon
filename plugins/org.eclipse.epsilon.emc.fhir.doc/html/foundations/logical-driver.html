@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>The FHIR logical model driver - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="the-fhir-logical-model-driver">The FHIR logical model driver</h1>
+<p>The <code>FHIRLogicalModel</code> model type (class <code>org.eclipse.epsilon.emc.fhir.logical.FhirLogicalModelDriver</code>, bundle <code>org.eclipse.epsilon.emc.fhir.logical</code>) lets an Epsilon script read and build FHIR logical models. A logical model is a <code>StructureDefinition</code> with <code>kind=logical</code>, held as a live HAPI object (R4 or R5, per <code>fhirVersion</code>), and its elements are the <code>ElementDefinition</code>s of that definition. The driver loads such definitions from a directory of files, offers terse authoring operations for ETL rules, and writes the result as StructureDefinition JSON or as FHIR Shorthand (FSH).</p>
+<p>The driver is a thin specialisation of the conformance model (<code>FhirConformanceModel</code>): it supplies a loader filter, defaults for new definitions, two type aliases and a few computed properties, and uses the conformance machinery for everything else. It used to be backed by a hand-maintained Ecore metamodel; that metamodel and its bundle are gone, and scripts written for it are migrated with <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a>.</p>
+<p>For why the driver exists and how it relates to the other two, see <a href="../philosophy/three-drivers.html">Three drivers</a> and <a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a>. For the bundle structure see the <a href="../views/logical-view.html">logical view</a>.</p>
+<p><strong>How this page was checked.</strong> Statements come from the code of the logical and conformance bundles, from their tests, and from runs on 2026-10-16 with the bundles' classes on a plain classpath: EOL scripts with <code>EolModule</code> and the contributors <code>LogicalModelAuthoring</code>, <code>ConformanceAuthoring</code> and <code>ConformanceOperationContributor</code> registered by hand (R4). Statements marked <em>(run)</em> were checked that way; the sample outputs below are from those runs. The unit tests run both R4 and R5 over the authoring, store and golden cases.</p>
+<h2 id="contents">Contents</h2>
+<ul>
+<li><a href="#configuration">Configuration</a></li>
+<li><a href="#the-model">The model</a></li>
+<li><a href="#loading">Loading</a></li>
+<li><a href="#authoring-operations">Authoring operations</a></li>
+<li><a href="#storing-as-structuredefinition-json">Storing as StructureDefinition JSON</a></li>
+<li><a href="#fsh-export">FSH export</a></li>
+<li><a href="#known-behaviours">Known behaviours</a></li>
+<li><a href="#tests">Tests</a></li>
+<li><a href="#planned">Planned</a></li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<p>Four properties, read by <code>FhirLogicalModelDriver.load(properties, resolver)</code> (constants in the class). The <a href="../foundations/configuration-reference.html">configuration reference</a> has the full table.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>Default</th>
+<th>What the code does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>logicalModelDirectory</code></td>
+<td>none</td>
+<td>The directory read on load and written by <code>store()</code>. Taken literally, relative to the working directory (not through Epsilon's relative path resolver, as before).</td>
+</tr>
+<tr class="even">
+<td><code>fhirVersion</code></td>
+<td><code>R4</code></td>
+<td><code>R5</code> (any letter case) selects R5 for parsing and writing. Every other value gives R4, silently.</td>
+</tr>
+<tr class="odd">
+<td><code>readOnLoad</code></td>
+<td><code>true</code></td>
+<td>Epsilon's own <code>Model</code> property. The directory and any package are read only when this is true (and, for the directory, <code>logicalModelDirectory</code> is set).</td>
+</tr>
+<tr class="even">
+<td><code>packageId</code>, <code>packageVersion</code></td>
+<td>none</td>
+<td>Inherited from the conformance model and honoured: the logical models of a package of the FHIR package cache (<code>~/.fhir/packages</code>; fetched from the registry if not cached) are loaded after the directory. Without <code>packageVersion</code> the latest version loads.</td>
+</tr>
+</tbody>
+</table>
+<p><code>packageId</code> and <code>packageVersion</code> are offered by the configuration dialog. The test is <code>FhirLogicalModelPropertiesTest#packageIdLoadsTheLogicalModelsOfAPackage</code> (it loads <code>hl7.fhir.uv.tools.r4#1.1.2</code> from the cache and skips if that package is not cached): every definition in the model is <code>kind=logical</code> and there is no <code>ValueSet</code>. The driver inherits the remaining properties of the conformance model as well (<code>packageFile</code>, <code>packageIds</code>, <code>resolveDependencies</code>, <code>useBaseSpec</code>, <code>generateSnapshots</code>, <code>terminologyServer</code>); they are not offered by the dialog, and their use with this driver is not documented or tested here. A package that cannot be loaded fails the load (<code>EolModelLoadingException</code>), unlike a missing directory.</p>
+<p>A model for an ETL target is <code>readOnLoad=false</code> with no directory:</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;LM_DAK&quot; type=&quot;FHIRLogicalModel&quot;&gt;
+    &lt;parameter name=&quot;readOnLoad&quot; value=&quot;false&quot;/&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p>(from <code>examples/logical-model-from-csv/build.xml</code>.) The Java helper <code>FhirLogicalModelLoadTask.createModel(name, properties)</code> is not called by the Ant task (see <a href="../foundations/ant-and-headless.html">Ant and headless</a>); it creates the driver, sets the name and calls <code>load(properties, (String) null)</code>. Its API is pinned by <code>FhirLogicalModelLoadTaskTest</code>.</p>
+<h2 id="the-model">The model</h2>
+<p><strong>Types.</strong> <code>LogicalModel</code> is every <code>StructureDefinition</code> of the model with <code>kind=logical</code>; <code>ElementNode</code> is every <code>ElementDefinition</code> of such a definition. Both are aliases: <code>StructureDefinition</code> and <code>ElementDefinition</code> are types of the model as well, <code>LogicalModel.allInstances()</code> and <code>StructureDefinition.allInstances()</code> give the same objects for a model that holds only logical models, and <code>lm.isKindOf(StructureDefinition)</code> is true <em>(run)</em>. The objects are HAPI objects of the configured version; the properties not listed below are those of HAPI (<code>lm.title</code>, <code>elem.short</code>, <code>elem.definition</code>, <code>elem.type</code>, <code>elem.binding</code>, <code>elem.mapping</code>, ...), read through the same getter and setter as the <code>FHIR</code> model.</p>
+<p><strong>A new logical model.</strong> <code>new LogicalModel</code> (or <code>createInstance("LogicalModel")</code>) adds a definition with <code>kind=logical</code>, <code>derivation=specialization</code>, <code>baseDefinition=http://hl7.org/fhir/StructureDefinition/Base</code> and <code>status=draft</code> <em>(run)</em>. The <code>url</code> and <code>name</code> are the script's to set; assigning <code>url</code> also sets <code>type</code> to the url, unless <code>type</code> was set to something else.</p>
+<p><strong>Computed properties</strong> (not HAPI properties of the object):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>On</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>rootElements</code></td>
+<td>model</td>
+<td>The elements that have no parent in the definition, in element order. Computed on each read and read only: adding to the list changes nothing <em>(run)</em>. A model may have several roots.</td>
+</tr>
+<tr class="even">
+<td><code>children</code>, <code>parent</code></td>
+<td>element</td>
+<td>Computed from the element paths (an <code>id</code> that is not the path, such as <code>e1</code>, is ignored; <code>A.b</code> with id <code>e2</code> is still below <code>A</code>; the conformance model, in contrast, reads the ids): an element is below its nearest <em>present</em> ancestor (<code>A.b.c</code> without <code>A.b</code> is a child of <code>A</code>); <code>parent</code> of a root is <code>null</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>name</code></td>
+<td>element</td>
+<td>The last segment of the path, as a plain string. (<code>name</code> of the model is HAPI's, a <code>StringType</code>.)</td>
+</tr>
+<tr class="even">
+<td><code>isBackbone</code> (also <code>isBackbone()</code>)</td>
+<td>element</td>
+<td>Type <code>BackboneElement</code> and has children.</td>
+</tr>
+<tr class="odd">
+<td><code>considerations</code> (alias <code>comment</code>), <code>purpose</code>, <code>misuse</code></td>
+<td>element; <code>purpose</code>, <code>misuse</code> also model</td>
+<td>The Logimomo <code>note-*</code> extensions, see below.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Two root conventions.</strong> A model may have one root with a bare path (<code>Encounter</code>, then <code>Encounter.status</code>) or several roots whose paths carry the model name as a prefix that is not itself an element (<code>TaskLifecycle.init</code>, <code>TaskLifecycle.cancel</code>). Both are loaded, stored and written to FSH correctly (regression tests <code>testRoundTripWithMultipleModelNamePrefixedRootElements</code>, issue <code>fhir-emc#3</code>, and <code>LogicalModelRegressionTest</code>).</p>
+<p><strong>HAPI values in scripts.</strong> Property syntax returns HAPI primitives (<code>lm.name</code> is a <code>StringType</code>, <code>elem.min</code> an <code>UnsignedIntType</code>), which do not compare as plain strings or numbers in EOL. Read through the getters (<code>lm.getName()</code>, <code>elem.getMin()</code>); the table is in <a href="../foundations/migration-from-ecore-logical.html#reading-hapi-values">Migration from the Ecore logical model</a>.</p>
+<p><strong>The <code>note-*</code> extensions.</strong> Extensions with a URL starting <code>https://aehrc.csiro.au/fhir/StructureDefinition/note-</code> are available as virtual properties: <code>considerations</code> (alias <code>comment</code>), <code>purpose</code> and <code>misuse</code> on an element, <code>purpose</code> and <code>misuse</code> on the model (the first root element's extension, or the definition's own while the model has no element). Values are strings; assigning <code>null</code> removes the extension. <code>comment</code> and <code>purpose</code> are also HAPI properties: a read returns the note if there is one and otherwise the HAPI value; an assignment always writes the extension <em>(run: <code>root.misuse = "m"</code>, <code>lm.purpose = "p"</code>, <code>root.comment = "k"</code> read back as set, <code>root.considerations</code> as <code>k</code>)</em>. The notes are stored with the definition and read back by a later load (<code>LogicalModelNoteRoundTripTest</code>). The earlier driver's convention <code>root.addMapping("note:misuse", text)</code> is an ordinary mapping now; it is stored as one and not read as <code>misuse</code> <em>(run)</em>.</p>
+<h2 id="loading">Loading</h2>
+<p>When <code>readOnLoad</code> is true and <code>logicalModelDirectory</code> is set, the conformance loader reads every <code>.json</code> and <code>.xml</code> file directly inside the directory (case-sensitive extensions, sorted by path, so the order is the same on every file system), parses each with the HAPI parser of the configured <code>fhirVersion</code> (no conversion to another version), and keeps those that are a <code>StructureDefinition</code> with <code>kind=logical</code>. A <code>packageId</code> is then loaded the same way, strictly. Everything else (a <code>Patient</code>, a profile with <code>kind=resource</code>, the <code>ImplementationGuide</code> of a package) is dropped without a message.</p>
+<p>Loading is lenient, as before: a missing directory is an empty model and nothing is reported. A file that cannot be read or parsed is skipped, and since the fold-in the skip is logged at WARNING (<code>java.util.logging</code>, to standard error by default) with the file name and the reason; the other files still load (<code>LogicalModelStoreTest</code>). A model that is unexpectedly empty needs its input checked: the file may not be <code>kind=logical</code>, which is silent.</p>
+<h2 id="authoring-operations">Authoring operations</h2>
+<p>Authoring operations are EOL operations contributed by <code>LogicalModelAuthoring</code>, which claims a target only if one of this driver's models holds it, and by the shared <code>ConformanceAuthoring</code>. They edit the HAPI objects; paths and ids are computed when the operation is called.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Operation</th>
+<th>Target</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>createLogicalModel(url, name)</code>, or <code>url.createLogicalModel(name)</code></td>
+<td>any string, or the url</td>
+<td>the new <code>StructureDefinition</code></td>
+</tr>
+<tr class="even">
+<td><code>addRoot(name, min, max)</code>, <code>addRoot()</code></td>
+<td>model</td>
+<td>the root element (path <code>name</code>; <code>addRoot()</code> takes the model's name and <code>0..*</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>addChild(name, typeCode, min, max)</code></td>
+<td>element, or model</td>
+<td>the new element</td>
+</tr>
+<tr class="even">
+<td><code>addBackbone(name, min, max)</code></td>
+<td>element, or model</td>
+<td>the new element (type <code>BackboneElement</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>declareMappingIdentity(identity, uri, name)</code></td>
+<td>model</td>
+<td>the model</td>
+</tr>
+<tr class="even">
+<td><code>isBackbone()</code></td>
+<td>element</td>
+<td>Boolean</td>
+</tr>
+<tr class="odd">
+<td><code>storeFsh(directory)</code></td>
+<td>model</td>
+<td>nothing</td>
+</tr>
+<tr class="even">
+<td><code>bindTo(valueSetUri, strength)</code></td>
+<td>element</td>
+<td>the element (<code>ConformanceAuthoring</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>addMapping(identity, map)</code></td>
+<td>element</td>
+<td>the element (<code>ConformanceAuthoring</code>)</td>
+</tr>
+<tr class="even">
+<td><code>addElement(path)</code></td>
+<td>model; <code>addElement(name)</code> on an element</td>
+<td>the element (<code>ConformanceAuthoring</code>; on the model an explicit path is kept as given, on an element the argument is a child name, not a path)</td>
+</tr>
+</tbody>
+</table>
+<p>Checks the operations make: a duplicate child is an <code>IllegalArgumentException</code> (<code>addElement: 'Demo.a' already exists in the differential of ...</code>), an unknown <code>bindTo</code> strength is one too (it lists <code>required, extensible, preferred, example</code>), <code>addRoot</code> takes a name and not a path, and <code>addChild</code> or <code>addBackbone</code> on a model whose name is not set is one <em>(run)</em>. An operation called on a target of the wrong kind (<code>declareMappingIdentity</code> on an element, say) is an <code>IllegalArgumentException</code> that names the target <em>(run)</em>.</p>
+<p>In EOL an operation needs a target, so <code>createLogicalModel('http://example.org/StructureDefinition/Q', 'Q')</code> with no receiver is "Method createLogicalModel not found"; write <code>'x'.createLogicalModel(url, name)</code> (any string as the receiver) or <code>url.createLogicalModel(name)</code> <em>(run)</em>. <code>createInstance("LogicalModel")</code> and <code>createInstance("ElementNode")</code> are Java calls; in EOL they are <code>new LogicalModel</code> and <code>new Target!ElementNode</code> <em>(run)</em>.</p>
+<p><code>addChild</code> and <code>addBackbone</code> on the model itself add <code>&lt;model name&gt;.&lt;name&gt;</code>: a root of a multi-root model, or a child of the bare root if there is one.</p>
+<p><strong>Which list is edited.</strong> <code>addRoot</code>, <code>addChild</code>, <code>addBackbone</code> and <code>addElement</code> edit the same list <em>(run)</em>: the snapshot if the model is its own snapshot (its <code>baseDefinition</code> is <code>Base</code> or absent) and has one, which is what a loaded model has, else the differential; <code>store</code> writes the other list from it, so an element added with <code>lm.addElement('Encounter.extra')</code> to a loaded model is in both files. A model <strong>derived</strong> from another definition is edited in its differential, wherever the target element is: below an element that only its snapshot has, the differential gets empty entries for the ancestors that it lacks, and the new element; the snapshot (if there is one) is marked stale and regenerated on <code>store</code>, and the new element is not in the snapshot, or among the model's <code>children</code>, until then. Which names the new elements get depends on <code>derivation</code>: a model with <code>derivation=specialization</code> (what a new model is, whatever its base) has paths that start with its own name, and one with <code>derivation=constraint</code> starts with the root name of its nearest loaded base, which the snapshot generator requires for a constraint. A constraint has the <code>type</code> of its base; a new model's <code>type</code> is its url. <code>constrain</code>, <code>bindTo</code> and <code>addMapping</code> on an element of the snapshot that the base defines change that snapshot only, not the differential.</p>
+<h3 id="a-complete-run">A complete run</h3>
+<pre><code>var lm = new LogicalModel;
+lm.url = &quot;http://example.org/StructureDefinition/Demo&quot;;
+lm.name = &quot;Demo&quot;;
+lm.status = &quot;active&quot;;
+lm.declareMappingIdentity(&quot;ddl&quot;, &quot;urn:ddl:schema&quot;, &quot;Source DDL Schema&quot;);
+var root = lm.addRoot(&quot;Demo&quot;, 0, &quot;*&quot;);
+var e = root.addChild(&quot;birthDate&quot;, &quot;date&quot;, 0, &quot;1&quot;);
+e.addMapping(&quot;ddl&quot;, &quot;patient.birth_date : DATE&quot;);
+var b = root.addBackbone(&quot;device&quot;, 0, &quot;*&quot;);
+var s = b.addChild(&quot;serial&quot;, &quot;string&quot;, 1, &quot;1&quot;);
+s.bindTo(&quot;http://example.org/ValueSet/vs&quot;, &quot;required&quot;);</code></pre>
+<p><em>(run)</em> <code>e.path</code>, <code>s.path</code> and <code>b.isBackbone()</code> gave <code>Demo.birthDate</code>, <code>Demo.device.serial</code> and <code>true</code>; <code>LogicalModel.allInstances().size()</code> was 1 and <code>ElementNode.allInstances().size()</code> was 4. The stored JSON and FSH of this model are shown below.</p>
+<h3 id="availability-of-the-operations-in-scripts">Availability of the operations in scripts</h3>
+<p>The contributors are registered at the extension point <code>org.eclipse.epsilon.common.dt.operationContributor</code> (<code>plugin.xml</code> of the logical and conformance bundles). Epsilon's interactive launch path reads that point, and so do the headless Ant tasks of Epsilon builds from 2.9.0.202610022019. For earlier builds a script starts with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> (see <a href="../foundations/ant-and-headless.html#operation-contributors-in-headless-runs">Ant and headless use</a>). The OSGi tests <code>AntLogicalModelTest</code> (an authoring script under the headless Ant runner with no preamble; it skips on an older Epsilon) and <code>OperationContributorInstallTest</code> cover both routes.</p>
+<h2 id="storing-as-structuredefinition-json">Storing as StructureDefinition JSON</h2>
+<p><code>store(location)</code> writes the model to a directory; <code>store()</code> writes to <code>logicalModelDirectory</code> and returns <code>false</code> if none is set. Through Ant this is <code>&lt;epsilon.storeModel model="LM_DAK" target="output/dak-json/"/&gt;</code>.</p>
+<p>The driver writes one file per logical model, <code>StructureDefinition-&lt;name&gt;.json</code>, pretty-printed, in the configured version (R4 gives an R4 definition, R5 an R5 one). It writes the definition as held, on a copy, so storing changes nothing in the model (except that a base needed for a derived snapshot may get a snapshot, see below):</p>
+<ul>
+<li><strong>A definition that is its own snapshot</strong> (its <code>baseDefinition</code> is <code>Base</code> or absent) is written with <code>snapshot.element</code> <strong>and</strong> <code>differential.element</code> holding the same elements: those of its snapshot if it has one, else those of its differential. Each snapshot element gets a <code>base</code> that names itself (path, min and max; the root's path is <code>Base</code>) if it has none, because a validator requires one (<code>sdf-8b</code>) and there is no base definition to take it from; the differential elements carry none. <code>store()</code> also logs a WARNING that names the snapshot elements that have no <code>definition</code> text or no cardinality, which a validator reports as <code>sdf-3</code> without naming them; the driver does not make a definition up. <code>validate()</code> on such a model does the same on a copy, so the model itself is not changed. Other consumers of this JSON read the differential.</li>
+<li><strong>A definition derived from another one</strong> is written with the author's differential and a snapshot generated by the conformance model on the copy, if it has none or its snapshot is stale. If a snapshot cannot be generated (the base is not loaded, say) the differential only is written and the reason is logged at WARNING; an out-of-date snapshot is never written. The generator puts the differential in the base's element order, and it leaves out an element that is not in the base (a <code>derivation=constraint</code> model cannot add one: only a specialization may extend its base; only the differential keeps the element, and a WARNING names it and says so <em>(run)</em>).</li>
+<li>Everything HAPI holds is written: <code>note-*</code> extensions, <code>isModifier</code>, mapping comments, <code>type</code>, <code>baseDefinition</code>, <code>derivation</code>.</li>
+</ul>
+<p>For the model of the complete run, the stored definition had <code>kind</code> <code>logical</code>, <code>derivation</code> <code>specialization</code>, <code>type</code> equal to the url, <code>baseDefinition</code> <code>http://hl7.org/fhir/StructureDefinition/Base</code>, <code>mapping</code> with the identity <code>ddl</code>, and the element list <code>Demo</code> (0..*), <code>Demo.birthDate</code> (0..1, <code>date</code>), <code>Demo.device</code> (0..*, <code>BackboneElement</code>), <code>Demo.device.serial</code> (1..1, <code>string</code>, binding <code>required</code> to <code>http://example.org/ValueSet/vs</code>), the same four in snapshot and differential <em>(run)</em>.</p>
+<p><strong>Failure behaviour.</strong> A file that cannot be written (or a model that cannot be prepared) is logged at SEVERE with its name and the reason, the other files are still written, and <code>store</code> returns <code>false</code>: it returns <code>true</code> only if every file was written. A location that is an existing file fails the same way (<code>LogicalModelStoreTest</code>). A model whose <code>name</code> is null is stored as <code>StructureDefinition-null.json</code>. Stored files do not replace the files they were loaded from unless their names match: loading <code>bp.json</code> and storing to the same directory adds <code>StructureDefinition-&lt;name&gt;.json</code> next to it.</p>
+<h2 id="fsh-export">FSH export</h2>
+<p>FHIR Shorthand output has four entry points, all using <code>FshSerializer</code>:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Entry point</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>new FshSerializer(driver).toFsh(StructureDefinition) : String</code>, <code>writeToFile(StructureDefinition, File outDir)</code></td>
+<td>From Java. <code>writeToFile</code> creates the directory and writes <code>&lt;name&gt;.fsh</code>, replacing an existing file; it throws <code>IOException</code>.</td>
+</tr>
+<tr class="even">
+<td><code>FhirLogicalModelDriver.storeFsh(String directory) : boolean</code></td>
+<td>One <code>&lt;name&gt;.fsh</code> per model. A model that fails is logged at SEVERE, the others are still written, and the call returns <code>false</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>lm.storeFsh(directory)</code> (operation of <code>LogicalModelAuthoring</code>)</td>
+<td>The same for one logical model. An <code>IOException</code> becomes <code>RuntimeException("Failed to write FSH for &lt;name&gt;", cause)</code>.</td>
+</tr>
+<tr class="even">
+<td><code>FshExportCli</code></td>
+<td>A plain-JVM <code>main</code> for build pipelines.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-the-serializer-emits">What the serializer emits</h3>
+<p>The output format is the one of the earlier Ecore-based serializer and is pinned by golden files for R4 and R5, quirks included. For a model, in this order:</p>
+<ol type="1">
+<li><code>Logical: &lt;name&gt;</code>, <code>Id: &lt;name with its first character in lower case&gt;</code>, then <code>Title: "..."</code> and <code>Description: "..."</code> when set. Text is not escaped: a quotation mark or a line break in a title or description goes into the file as it is.</li>
+<li>A blank line, then the elements. For each <strong>root</strong>: if its name equals the model's name, the root is a synthetic wrapper and only its children are emitted; any other root is emitted itself.</li>
+<li>For each emitted element: <code>* &lt;name&gt; &lt;min&gt;..&lt;max&gt; &lt;first type code&gt; "&lt;short&gt;"</code> (type and short only when present), then, if it has a binding, <code>* &lt;name&gt; from &lt;valueSet&gt; (&lt;strength&gt;)</code>, then its <strong>direct children</strong> one per line as <code>* &lt;name&gt;.&lt;child&gt; &lt;min&gt;..&lt;max&gt; &lt;type&gt; "&lt;short&gt;"</code>.</li>
+<li>For each mapping declaration, a block <code>Mapping: &lt;Model&gt;To&lt;Identity with its first letter capitalised&gt;</code>, <code>Source: &lt;Model&gt;</code>, <code>Target: "&lt;uri&gt;"</code> if set, <code>Id: &lt;identity&gt;-mapping</code>, <code>Title: "&lt;name&gt;"</code> if set, and one line <code>* &lt;element name&gt; -&gt; "&lt;map&gt;"</code> for every element, at every depth, that has a mapping with this identity.</li>
+</ol>
+<p>The run of the model above gave:</p>
+<pre><code>Logical: Demo
+Id: demo
+
+* birthDate 0..1 date
+* device 0..* BackboneElement
+* device.serial 1..1 string
+
+Mapping: DemoToDdl
+Source: Demo
+Target: &quot;urn:ddl:schema&quot;
+Id: ddl-mapping
+Title: &quot;Source DDL Schema&quot;
+
+* birthDate -&gt; &quot;patient.birth_date : DATE&quot;</code></pre>
+<p>Limits that follow from the code (pinned by the golden files):</p>
+<ul>
+<li>Only the first type of an element is written; a choice with several types loses the others.</li>
+<li>Only two levels are written below the wrapper: an element and its direct children. A grandchild is not written, and a <strong>child's</strong> binding is not written (<code>bindTo</code> on <code>Demo.device.serial</code> produced no <code>from</code> line above).</li>
+<li><code>definition</code>, <code>mustSupport</code>, <code>isModifier</code>, constraints, <code>version</code> and <code>status</code> are not written. <code>Parent:</code> is never emitted (the example EGL template <code>logical-model-to-fsh.egl</code> writes its own from <code>baseDefinition</code>).</li>
+<li>An element with no <code>max</code> prints <code>null</code> as its maximum (the earlier serializer's behaviour, kept).</li>
+<li>FSH is generated from the held definition, so for a derived model it shows the differential, not the generated snapshot.</li>
+<li>A model whose <code>name</code> is null makes <code>toFsh</code> throw <code>NullPointerException</code> at the <code>Id:</code> line; <code>storeFsh</code> logs it and returns <code>false</code>.</li>
+</ul>
+<h3 id="fshexportcli"><code>FshExportCli</code></h3>
+<pre><code>java -cp &lt;classpath&gt; org.eclipse.epsilon.emc.fhir.logical.FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code></pre>
+<p>It creates a driver named <code>LM</code> with <code>readOnLoad=true</code>, loads the directory, calls <code>storeFsh(fshOutputDirectory)</code> and disposes the model. <code>fhirVersion</code> defaults to <code>R4</code>. With fewer than two arguments it prints <code>Usage: FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code> and exits with status 1. If <code>storeFsh</code> returns <code>false</code> (a write failed) it prints <code>storeFsh reported failure (see the log above; is a model loaded from &lt;dir&gt;?)</code> and exits with status 1. It needs no OSGi runtime, only a plain classpath with the bundles' dependencies, which is why it is the headless route for pipelines. An empty or wrong directory loads nothing, writes <strong>no files</strong> and exits with status 0. The test is <code>FshExportCliTest</code> (BloodPressure).</p>
+<h2 id="known-behaviours">Known behaviours</h2>
+<p>These are consequences of the code that a user can trip over. Each is also in the <a href="../foundations/troubleshooting.html">troubleshooting</a> page where it presents as a symptom.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Behaviour</th>
+<th>Where it comes from</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A file that is not a <code>kind=logical</code> definition, and a missing directory, give an empty or smaller model, silently. An unreadable or unparseable file is skipped with a WARNING in the log.</td>
+<td>The loader's lenient mode.</td>
+</tr>
+<tr class="even">
+<td><code>.json</code> and <code>.xml</code>, lower case.</td>
+<td><code>ConformanceLoader.loadDirectory</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>lm.rootElements.add(...)</code> does nothing.</td>
+<td><code>rootElements</code> is computed on each read.</td>
+</tr>
+<tr class="even">
+<td>Property syntax gives HAPI primitives that do not compare as plain values (<code>elem.path = "X.y"</code> is false, <code>elem.min &gt;= 0</code> is false).</td>
+<td>Use the getters; see the <a href="../foundations/migration-from-ecore-logical.html#reading-hapi-values">migration page</a>.</td>
+</tr>
+<tr class="odd">
+<td>A duplicate child name, an unknown binding strength and a model without a name are errors.</td>
+<td><code>LogicalModelAuthoring</code>, <code>ConformanceAuthoring</code>.</td>
+</tr>
+<tr class="even">
+<td>Elements added to a model that derives from another definition are in its differential and not in its snapshot until the snapshot is regenerated (on <code>store</code>).</td>
+<td><code>FhirLogicalModelDriver.editsDifferential</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>constrain</code>, <code>bindTo</code> and <code>addMapping</code> on an element of the snapshot of a derived model that its base defines change the snapshot only; a regeneration does not happen for it (it is not marked stale) and the differential does not have the change.</td>
+<td><code>ConformanceAuthoring</code> marks a snapshot stale only for an element of a differential.</td>
+</tr>
+<tr class="even">
+<td>The snapshot generator drops an element of a <code>derivation=constraint</code> model that is not in its base; <code>store</code> logs a WARNING for it.</td>
+<td>Conformance engine; <code>FhirLogicalModelDriver.warnAboutElementsNotInSnapshot</code>.</td>
+</tr>
+<tr class="odd">
+<td>Snapshots of other definitions derived from an edited base are not refreshed.</td>
+<td>Conformance engine.</td>
+</tr>
+<tr class="even">
+<td><code>createInstance("ElementNode")</code> gives an unattached element that nothing attaches to a model.</td>
+<td>Use <code>addChild</code>/<code>addRoot</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>store</code> of a derived model changes the held base: a base that is its own snapshot but holds only a differential gets a snapshot on the held object.</td>
+<td><code>prepareBases</code>; the same content is written for it anyway.</td>
+</tr>
+<tr class="even">
+<td>The order of loaded definitions is that of the sorted file paths of the directory, then of the package.</td>
+<td><code>ConformanceLoader.loadDirectory</code> (<code>Arrays.sort</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>FhirLogicalModelDriver</code> offers the conformance model's validation, snapshot and terminology operations only where <code>ConformanceOperationContributor</code> is registered; they are not specific to logical models and are not tested for this driver.</td>
+<td>The class is a conformance model.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="tests">Tests</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Test class</th>
+<th>Covers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>LogicalModelGoldenTest</code>, <code>LogicalModelAuthoredGoldenTest</code> (logical bundle, <code>src-test</code>)</td>
+<td>Golden StructureDefinition JSON and FSH for a corpus (BloodPressure-style, backbone, bindings, mappings, derived, notes) and for authored models, R4 and R5; fixtures in <code>test-resources/logical-golden/</code></td>
+</tr>
+<tr class="even">
+<td><code>LogicalModelAuthoringTest</code>, <code>LogicalModelEolTest</code></td>
+<td>The authoring operations from Java and from EOL, including the DAK script reproducing the golden files; <code>resolve()</code>, <code>snapshot()</code> and <code>validate()</code> of a logical model from EOL; how <code>createLogicalModel</code> and <code>createInstance</code> are called from EOL</td>
+</tr>
+<tr class="odd">
+<td><code>LogicalModelEditingTest</code></td>
+<td><code>addElement</code> on a loaded model; authoring into a specialization and below the snapshot of a derived model; a constraint that cannot add an element; element ids that are not paths; a missing parent; <code>.xml</code> input; <code>readOnLoad=false</code> with a directory</td>
+</tr>
+<tr class="even">
+<td><code>LogicalModelRegressionTest</code></td>
+<td>Multi-root (<code>TaskLifecycle.init</code>/<code>.cancel</code>) and bare-root (<code>Encounter</code>) models</td>
+</tr>
+<tr class="odd">
+<td><code>LogicalModelNoteRoundTripTest</code></td>
+<td>The <code>note-*</code> extensions through store and load</td>
+</tr>
+<tr class="even">
+<td><code>LogicalModelStoreTest</code></td>
+<td>Derived snapshots (R4 and R5), stale snapshots, failed writes, skipped files, a location that is a file, a clean load logging nothing</td>
+</tr>
+<tr class="odd">
+<td><code>FhirLogicalModelDriverTest</code>, <code>FhirLogicalModelPropertiesTest</code>, <code>FhirLogicalModelLoadTaskTest</code>, <code>FshExportCliTest</code></td>
+<td>Loading, types and properties (including <code>packageId</code>), the load task API, the command line</td>
+</tr>
+<tr class="even">
+<td><code>AntLogicalModelLanguagesTest</code> (<code>tests/org.eclipse.epsilon.emc.fhir.osgi</code>)</td>
+<td><code>epsilon.etl</code> into a logical model, <code>epsilon.egl</code> and <code>epsilon.evl</code> with the example's own template and constraints, under the Ant runner in Equinox</td>
+</tr>
+<tr class="odd">
+<td><code>AntModelTypeTest</code>, <code>AntLogicalModelTest</code>, <code>OperationContributorInstallTest</code> (<code>tests/org.eclipse.epsilon.emc.fhir.osgi</code>)</td>
+<td><code>type="FHIRLogicalModel"</code> resolves and loads inside Equinox; authoring, derived store and contributor discovery under the headless Ant runner</td>
+</tr>
+<tr class="even">
+<td><code>LogicalModelSettingsTest</code> (<code>dt</code> bundle), <code>LogicalDialogTest</code> (<code>tests/org.eclipse.epsilon.emc.fhir.ui</code>)</td>
+<td>The settings and the configuration dialog of the type, including the package fields</td>
+</tr>
+</tbody>
+</table>
+<p>The fixture is <code>bundles/org.eclipse.epsilon.emc.fhir.logical/resources/logical-models/BloodPressure.json</code>. The unit tests run in the CI job <code>unit-test</code> (<code>.gitlab-ci.yml</code>). The example <code>examples/logical-model-from-csv</code> is not a test of the repository: its ETL, EGL and EVL scripts were run by hand when the driver moved to HAPI (see task 7.4 in <code>openspec/changes/logical-definition-fold-in/tasks.md</code>).</p>
+<h2 id="planned">Planned</h2>
+<p><strong>Nothing in this section exists in the code.</strong> The definition layer, <code>logical-definition-fold-in</code>, is implemented (this page). What remains is the instance layer.</p>
+<h3 id="logical-model-instantiation-instance-layer"><code>logical-model-instantiation</code> (instance layer)</h3>
+<p>Planned, from its <code>proposal.md</code> and <code>tasks.md</code>: instantiating a logical model, that is creating examples of it, as schema-driven dynamic element graphs (<code>org.hl7.fhir.r5.elementmodel.Element</code>), because a logical model has no HAPI Java class. This would add a model type (task 2.4 names it <code>FHIRLogicalInstance</code>), <code>createInstance</code> for a logical type, schema-checked property access, <code>validate()</code> against the defining StructureDefinition, serialisation, and an option to transform an instance to a concrete resource by a StructureMap. The reason is that validating logical-model instances is today a non-goal: the driver holds definitions only. The spike tasks (1.1 to 1.3) recorded that stream-based validation works, including for an R4-defined logical model; the design records are in <code>design.md</code> of the change. The definition layer keeps its model-type name, its <code>LogicalModel</code> and <code>ElementNode</code> aliases and its property names unchanged so that this layer can be added next to it.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a>: old to new navigation and authoring.</li>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a>: all model properties.</li>
+<li><a href="../foundations/conformance-operations.html">Conformance operations</a>: <code>bindTo</code>, <code>addMapping</code>, <code>addElement</code>, <code>snapshot()</code> and the rest of the shared surface.</li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless use</a>: loading, storing, contributors and <code>FshExportCli</code> in a build.</li>
+<li><a href="../foundations/troubleshooting.html">Troubleshooting</a>: symptoms of the lenient loading and storing.</li>
+<li><a href="../philosophy/three-drivers.html">Three drivers</a>, <a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a>: why a separate logical driver exists, and where it is heading.</li>
+<li><a href="../views/logical-view.html">Logical view</a>, <a href="../views/scenario-view.html">Scenario view</a>: bundles and the CSV-to-logical-model scenario.</li>
+<li><code>examples/logical-model-from-csv/README.md</code>: the worked example.</li>
+<li><code>openspec/changes/logical-definition-fold-in/</code> and <code>openspec/changes/logical-model-instantiation/</code>: the change records.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ol type="1">
+<li><strong>Editing an element of a derived model's snapshot.</strong> <code>constrain</code>, <code>bindTo</code> and <code>addMapping</code> on an element of the snapshot that the base defines change the snapshot only, and the stored differential lacks the change. Adding a child is handled (see above). Not fixed, not tested.</li>
+<li><strong>Loss in generated snapshots.</strong> An element added to a <code>derivation=constraint</code> model is dropped from the generated snapshot; the loss is now logged, and the element stays in the differential.</li>
+<li><strong>Logging.</strong> Failures and skipped files are reported through <code>java.util.logging</code>. The tests capture the records with handlers; what a user sees on the console under Equinox or the Ant runner was not checked.</li>
+<li><strong>Missing directory.</strong> A missing <code>logicalModelDirectory</code> on load is still silent (not changed).</li>
+<li><strong>Unset <code>max</code> prints <code>null</code> in FSH.</strong> Kept because the golden files pin it; whether to change it is not decided.</li>
+<li><strong>R4 input read as R5.</strong> <code>FshExportCli ... R5</code> on R4 JSON: the behaviour of the HAPI R5 parser on R4 input, and of <code>fhirVersion=R5</code> with R4 files in <code>load</code>, is untested.</li>
+<li><strong>Validation and terminology on a logical model.</strong> Whether the conformance model's validation operations are meant to work on logical models is not specified or tested.</li>
+</ol>
+<p class="generated">Generated from <code>docs/foundations/logical-driver.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

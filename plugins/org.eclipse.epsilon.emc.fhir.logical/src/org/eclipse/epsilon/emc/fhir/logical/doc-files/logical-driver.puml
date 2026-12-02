@@ -1,0 +1,27 @@
+@startuml
+!pragma layout smetana
+title FhirLogicalModelDriver and its collaborators
+
+class "FhirConformanceModel\n(conformance bundle)" as FCM
+class FhirLogicalModelDriver {
+  +load()
+  +store(location)
+  +storeFsh(directory)
+  +createInstance("LogicalModel")
+}
+class LogicalModelAuthoring
+class "ConformanceAuthoring\n(conformance bundle)" as CA
+class NoteExtensions
+class FshSerializer
+class FshExportCli
+class "HAPI StructureDefinition\nkind=logical (R4 or R5)" as SD
+
+FCM <|-- FhirLogicalModelDriver
+FCM o-- SD : holds, navigates (children, parent)
+FhirLogicalModelDriver --> NoteExtensions : note-* properties
+LogicalModelAuthoring ..> SD : addChild, addBackbone, addRoot,\ndeclareMappingIdentity
+LogicalModelAuthoring ..> CA : addElement, constrain
+FhirLogicalModelDriver --> FshSerializer : storeFsh
+LogicalModelAuthoring --> FshSerializer : storeFsh
+FshExportCli --> FhirLogicalModelDriver
+@enduml

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head><title>FHIR Model Configuration — FHIR EMC Driver</title></head>
+<body>
+<h1>Configuring a FHIR Model</h1>
+
+<p>Choose <em>Add &gt; FHIR</em> on the <em>Models</em> tab of an Epsilon launch configuration to open this dialog.
+It configures the <code>FHIR</code> model type, which reads FHIR R4 or R5 resources from a directory of files or from a
+FHIR server. Every field is stored under the property key shown below, so the same keys configure the model in an
+Ant <code>epsilon.loadModel</code> task.</p>
+
+<p>In the launch configuration, <em>Add...</em> on the <em>Models</em> tab first asks for the type of model. The three
+FHIR model types are listed there once each:</p>
+<p><img src="images/ide/model-type-picker.png" alt="The Select type of model dialog listing FHIR, FHIR Conformance and FHIR Logical Model, then Plain XML Document and YAML Document"/></p>
+<p>The configured models appear in the <em>Models</em> tab, here one of each type; <em>Edit...</em> reopens the dialog with the stored values:</p>
+<p><img src="images/ide/launch-configuration-models.png" alt="The Models tab of an EOL Program launch configuration listing three models named Patients, AU and Airport, each with the FHIR icon"/></p>
+
+<p><img src="images/dialogs/fhir-default.png" alt="A new FHIR model dialog: source type Files, R4, and an error in the title area because no directory is set yet"/></p>
+
+<p>The same dialog configured to search a FHIR server:</p>
+<p><img src="images/dialogs/fhir-filled.png" alt="The FHIR model dialog configured for a server at http://localhost:8080/fhir; the directory row is disabled"/></p>
+
+<h2>Identification</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td>Name</td><td><code>name</code></td><td>empty</td><td>The name by which scripts refer to the model.</td></tr>
+<tr><td>Aliases</td><td><code>aliases</code></td><td>empty</td><td>Further names, separated by commas.</td></tr>
+</table>
+
+<h2>Source</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>When it matters</th></tr>
+<tr><td>FHIR version</td><td><code>fhirVersion</code></td><td><code>R4</code></td>
+    <td>Always. <code>R4</code> or <code>R5</code>; the driver reads any other value as R4.</td></tr>
+<tr><td>Source type</td><td><code>sourceType</code></td><td><code>file</code></td>
+    <td>Always. <em>Files</em> reads a directory, <em>Server</em> searches a FHIR server. The fields of the other choice are disabled.</td></tr>
+<tr><td>Directory</td><td><code>directory</code></td><td>empty</td>
+    <td>Source type <em>Files</em>: the directory of <code>.json</code> and <code>.xml</code> resources. It is also where store on disposal writes.</td></tr>
+<tr><td>Server URL</td><td><code>serverUrl</code></td><td>empty</td>
+    <td>Source type <em>Server</em>: the base URL, for example <code>http://localhost:8080/fhir</code>. Must be an http or https URL.</td></tr>
+<tr><td>Resource types</td><td><code>resourceTypes</code></td><td>empty</td>
+    <td>Source type <em>Server</em>: comma-separated types to load, for example <code>Patient,Observation</code>. Empty loads every type.
+        The driver does not trim the entries, so write no spaces.</td></tr>
+</table>
+
+<h2>Store Options</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td>Store on disposal</td><td><code>storeOnDisposal</code></td><td>off</td><td>Write the resources back to the source when the launch finishes.</td></tr>
+</table>
+<p>The driver always reads the source when it loads, so the dialog has no <em>Read on load</em> option.</p>
+
+<h2>Browsing for the directory</h2>
+<p><em>Browse Workspace...</em> picks a folder of the Eclipse workspace and stores its <strong>location on disk</strong>
+(an absolute path), not the workspace path. The FHIR driver opens the directory as a plain file and does not pass it through
+Epsilon's workspace path resolver, so a workspace path such as <code>/project/folder</code> would not be found.
+<em>Browse File System...</em> picks any directory.</p>
+
+<h2>Validation</h2>
+<p>The dialog shows the first problem in its title area and disables <em>OK</em> while there is an error:</p>
+<ul>
+<li>source type <em>Files</em> without a directory;</li>
+<li>source type <em>Server</em> without a URL, or with a URL that is not http or https.</li>
+</ul>
+<p>The driver itself rejects neither case (it loads an empty model), so these checks only help you notice a configuration
+that cannot load anything. Warnings (an unsupported FHIR version, resource types with spaces) do not block <em>OK</em>.</p>
+
+<p><img src="images/dialogs/fhir-error.png" alt="The FHIR model dialog with source type Server and a server URL without http or https; the title area shows the error and OK is disabled"/></p>
+</body>
+</html>

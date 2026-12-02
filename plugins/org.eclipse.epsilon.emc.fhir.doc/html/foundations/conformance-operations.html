@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Conformance operations reference - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="conformance-operations-reference">Conformance operations reference</h1>
+<p>This page lists every EOL operation and property that the <code>FHIRConformance</code> driver contributes beyond plain property access: navigation and canonical resolution, snapshots, terminology, authoring, and validation with FHIRPath. For each one it gives the call forms, the receiver, the result, the side effects on the model, the errors with their exact messages, and one example taken from a test. It is a reference. For why the driver is built this way see <a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a> and <a href="../philosophy/design-principles.html">Design principles</a>; for how the validation-support chain, snapshots and invalidation work inside see the <a href="../views/process-view.html">process view</a>, which this page does not repeat.</p>
+<p>All classes are in the bundle <code>org.eclipse.epsilon.emc.fhir.conformance</code>, package <code>org.eclipse.epsilon.emc.fhir.conformance</code>. All operations work on live HAPI objects of the model's FHIR version, R4 or R5.</p>
+<h2 id="how-the-operations-reach-a-script">How the operations reach a script</h2>
+<p>Operations come from four Epsilon operation contributors. A contributor offers an operation on a receiver only if its <code>contributesTo(target)</code> accepts that receiver. They are registered together in <code>bundles/org.eclipse.epsilon.emc.fhir.conformance/plugin.xml</code> at the extension point <code>org.eclipse.epsilon.common.dt.operationContributor</code>. Headless Ant tasks of Epsilon builds before 2.9.0.202610022019 do not read that extension point; there a script calls <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> first (<code>README.md</code>, <code>FhirOperationContributors</code>, covered by <code>OperationContributorInstallTest</code>).</p>
+<p><img src="../images/diagrams/conformance-operation-map.svg" alt="Which contributor offers which operation on which receiver" /></p>
+<table>
+<thead>
+<tr class="header">
+<th>Contributor</th>
+<th>Receivers it accepts (<code>contributesTo</code>)</th>
+<th>Which model answers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ConformanceOperationContributor</code></td>
+<td>an R4/R5 <code>ElementDefinition</code>; an R4/R5 <code>UriType</code> (so also <code>CanonicalType</code>); a <code>String</code> if the module has a <code>FHIRConformance</code> model</td>
+<td>for navigation, the first model that owns the element (none: empty list or <code>null</code>); for <code>resolve()</code>, the first model that resolves the value</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceEngineContributor</code></td>
+<td>an R4/R5 <code>StructureDefinition</code> or <code>ValueSet</code></td>
+<td>the model that owns the resource; if none does and exactly one model is available, that one</td>
+</tr>
+<tr class="odd">
+<td><code>ConformanceAuthoring</code></td>
+<td>an R4/R5 <code>ElementDefinition</code>, <code>StructureDefinition</code> or <code>ValueSet</code>; a <code>String</code> if the module has a model</td>
+<td>existing resources and elements are looked up in all models; new resources go to the first model of the module</td>
+</tr>
+<tr class="even">
+<td><code>ConformanceValidationContributor</code></td>
+<td>any <code>IBaseResource</code>; any <code>IBase</code> that is not a primitive</td>
+<td>the model that owns the target; otherwise the first model with the same FHIR version</td>
+</tr>
+</tbody>
+</table>
+<p>Each contributor can also be constructed bound to one model (<code>new ConformanceAuthoring(model)</code>) and then ignores the module's model repository. Without a bound model it takes the models from the running module's repository. A model wrapped by Epsilon is unwrapped first (<code>ConformanceModels.unwrap</code>).</p>
+<p>How a Java exception surfaces in EOL is Epsilon's business; the tests assert on the message text, which is in the exception or in its cause chain. Messages quoted below are copied from the code. Where a part of a message depends on the call, it is shown in angle brackets.</p>
+<p>Contents: <a href="#1-navigation-and-resolution">navigation and resolution</a>, <a href="#2-snapshot">snapshot</a>, <a href="#3-terminology">terminology</a>, <a href="#4-authoring">authoring</a>, <a href="#5-validation-and-fhirpath">validation and FHIRPath</a>, <a href="#6-properties-on-conformance-objects">properties</a>, <a href="#7-r4-and-r5">R4 and R5</a>, <a href="#8-what-is-visible-after-authoring">what is visible after authoring</a>, <a href="#9-exception-types">exception types</a>.</p>
+<h2 id="1-navigation-and-resolution">1. Navigation and resolution</h2>
+<p>Provided by <code>ConformanceOperationContributor</code>. The element lists of a StructureDefinition are flat in HAPI; the tree is computed from element ids (falling back to the path plus <code>:sliceName</code>), see <code>ConformanceElements</code>. A slice is a sibling of the element it slices; its children are the elements whose ids extend its id.</p>
+<h3 id="elementgetchildren"><code>element.getChildren()</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>an <code>ElementDefinition</code></td>
+</tr>
+<tr class="even">
+<td>Returns</td>
+<td>a list of the elements directly below the receiver; empty if the model does not own the element</td>
+</tr>
+<tr class="odd">
+<td>Also as property</td>
+<td><code>element.children</code> (section 6)</td>
+</tr>
+<tr class="even">
+<td>Side effects</td>
+<td>none; the tree is derived from the live list and checked against it on each use, so elements added through HAPI show up</td>
+</tr>
+<tr class="odd">
+<td>Errors</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>It is named <code>getChildren</code> because HAPI's own <code>Base.children()</code> would shadow an EOL operation <code>children()</code> (Javadoc of <code>ConformanceOperationContributor.getChildren</code>).</p>
+<h3 id="elementgetparent"><code>element.getParent()</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>an <code>ElementDefinition</code></td>
+</tr>
+<tr class="even">
+<td>Returns</td>
+<td>the parent element, or <code>null</code> for a root and for an element no model owns</td>
+</tr>
+<tr class="odd">
+<td>Also as property</td>
+<td><code>element.parent</code></td>
+</tr>
+<tr class="even">
+<td>Side effects</td>
+<td>none</td>
+</tr>
+<tr class="odd">
+<td>Errors</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>Differential elements of a StructureDefinition that also has a snapshot have relatives too: the model indexes both lists (<code>ConformanceElements.Index.owners</code>).</p>
+<p>Example, adapted from <code>FhirConformanceEolTest.childrenAndParentAsPropertiesAndOperations</code>:</p>
+<pre><code>var base = StructureDefinition.all.selectOne(s | s.getName() = &#39;Base&#39;);
+var patient = base.snapshot.element.selectOne(e | e.getId() = &#39;Patient&#39;);
+patient.getChildren().size();          // 3 in the test fixture; same as patient.children
+patient.children.first().getParent();  // the &#39;Patient&#39; element
+patient.getParent();                   // null: a root</code></pre>
+<p>For differential elements see <code>childrenAndParentOfDifferentialElementsAsProperties</code>.</p>
+<h3 id="valueresolve"><code>value.resolve()</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>a <code>String</code>, or a HAPI <code>uri</code>/<code>canonical</code> value (for example <code>sd.baseDefinition</code>)</td>
+</tr>
+<tr class="even">
+<td>Arguments</td>
+<td>none</td>
+</tr>
+<tr class="odd">
+<td>Returns</td>
+<td>the loaded resource whose canonical URL equals the value, or <code>null</code></td>
+</tr>
+<tr class="even">
+<td>Version syntax</td>
+<td>`url</td>
+</tr>
+<tr class="odd">
+<td>Side effects</td>
+<td>builds the canonical index on first use; the index is dropped by anything that changes resources (section 8)</td>
+</tr>
+<tr class="even">
+<td>Errors</td>
+<td>none; an unresolved value gives <code>null</code></td>
+</tr>
+</tbody>
+</table>
+<p>Only resources with a <code>url</code> are indexed (any resource type with such an element, not only conformance resources). Several models: the first non-null result wins. The model-level lookup is <code>FhirConformanceModel.resolve(String)</code>.</p>
+<p>Example, adapted from <code>FhirConformanceEolTest.resolveOnCanonicalAndStringValues</code>:</p>
+<pre><code>var derived = StructureDefinition.all.selectOne(s | s.getName() = &#39;Derived&#39;);
+derived.baseDefinition.resolve().getName();        // &#39;Base&#39;
+&#39;http://example.org/nothing&#39;.resolve();            // null</code></pre>
+<p>The contributor test <code>contributorCanBeUsedDirectly</code> shows that <code>base.getUrl() + "|9"</code> resolves to <code>null</code> when no loaded resource has version 9.</p>
+<h2 id="2-snapshot">2. Snapshot</h2>
+<p>Provided by <code>ConformanceEngineContributor</code>; the work is <code>FhirConformanceModel.snapshot</code> and <code>ConformanceEngine.ensureSnapshot</code>. The mechanism (base first, differential ordering, shield copies) is in the <a href="../views/process-view.html">process view, section 3</a>; this section is the contract.</p>
+<h3 id="sdsnapshot"><code>sd.snapshot()</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>a <code>StructureDefinition</code></td>
+</tr>
+<tr class="even">
+<td>Arguments</td>
+<td>none</td>
+</tr>
+<tr class="odd">
+<td>Returns</td>
+<td>the definition's snapshot component (R4/R5 <code>StructureDefinitionSnapshotComponent</code>), e.g. <code>sd.snapshot().element</code></td>
+</tr>
+<tr class="even">
+<td>Existing snapshot</td>
+<td>returned as it is, never regenerated, and no validation-support chain is built (<code>existingSnapshotIsNeverRegenerated</code>)</td>
+</tr>
+<tr class="odd">
+<td>Stale snapshot</td>
+<td>regenerated from the differential if an authoring operation edited a differential element since (section 4, <code>editAfterSnapshotRegenerates</code>)</td>
+</tr>
+<tr class="even">
+<td>No snapshot</td>
+<td>generated from the differential and the base, stored on the definition (<code>snapshotIsCachedOntoTheDefinition</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Side effects when a snapshot is generated:</p>
+<ul>
+<li>The snapshot is stored on the model's own object. Until then <code>sd.snapshot</code> (the property, section 6) is the empty HAPI component; the property never generates anything.</li>
+<li>A base definition without a snapshot is snapshotted first, and keeps its snapshot.</li>
+<li>The definition's differential is stored sorted into the order of the base snapshot (<code>orderDifferential</code>). An authored differential in call order can therefore change order after <code>snapshot()</code>.</li>
+<li>The element index is dropped, so <code>ElementDefinition.all</code> then lists the snapshot elements instead of the differential ones.</li>
+<li>The stale mark of the definition is cleared. Snapshots of other definitions derived from an edited one are not refreshed (Javadoc of <code>FhirConformanceModel.snapshot</code>).</li>
+<li>On failure the definition is left unchanged; there is never a partial snapshot.</li>
+<li>The first call that needs the chain builds it (seconds, once per model state; see <a href="../views/process-view.html">process view</a>).</li>
+</ul>
+<p>Errors, all <code>ConformanceEngineException</code> (a <code>RuntimeException</code>). <code>&lt;label&gt;</code> is the definition's url, or <code>StructureDefinition &lt;id&gt;</code> if it has none.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Cause</th>
+<th>Message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>no <code>baseDefinition</code></td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: it has no baseDefinition</code></td>
+</tr>
+<tr class="even">
+<td>base not loaded and not in the base specification</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: base definition &lt;base&gt; is not loaded</code>, followed by <code> (useBaseSpec=false, so the base specification is not available)</code> when <code>useBaseSpec</code> is false</td>
+</tr>
+<tr class="odd">
+<td>circular <code>baseDefinition</code> chain</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: its baseDefinition chain is circular</code></td>
+</tr>
+<tr class="even">
+<td>the generator fails</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: &lt;generator message&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>the generator returns nothing</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: the snapshot generator returned none</code></td>
+</tr>
+<tr class="even">
+<td><code>useBaseSpec=true</code>, core package missing from the cache</td>
+<td><code>useBaseSpec=true needs the FHIR core package &lt;id&gt;#&lt;version&gt; in the FHIR package cache (&lt;folder&gt;), which does not contain it: add it to the cache or set useBaseSpec=false</code></td>
+</tr>
+<tr class="odd">
+<td>core package unreadable</td>
+<td><code>Cannot read FHIR core package &lt;id&gt;#&lt;version&gt;</code> followed by the cause (the cache-open failure adds <code> from the FHIR package cache: &lt;message&gt;</code>)</td>
+</tr>
+<tr class="even">
+<td>a missing base further up the chain</td>
+<td>the same base message, naming the missing url (<code>missingBaseFurtherUpTheChainNamesIt</code>)</td>
+</tr>
+<tr class="odd">
+<td>the receiver is not a StructureDefinition. EOL does not filter this: <code>ConformanceEngineContributor.contributesTo</code> accepts StructureDefinitions and ValueSets for all three operations, so <code>someValueSet.snapshot()</code> reaches this message</td>
+<td><code>snapshot() needs a StructureDefinition, not &lt;object&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>&lt;id&gt;#&lt;version&gt;</code> is <code>hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code>; <code>&lt;folder&gt;</code> is the configured cache folder or <code>~/.fhir/packages</code>. Covered by <code>missingCorePackageFailsNamingPackageAndVersion</code> and <code>useBaseSpecFalseDoesNotReadTheBaseSpecification</code>.</p>
+<p>With the model property <code>generateSnapshots=true</code> the same generation runs for every StructureDefinition at the end of load, and the first failure fails the load (<code>generateSnapshotsFailsTheLoadOnAMissingBase</code>).</p>
+<p>Example from <code>FhirConformanceEngineTest.operationsFromEol</code>:</p>
+<pre><code>StructureDefinition.all.selectOne(s | s.getName() = &#39;PatientDerived&#39;)
+    .snapshot().element.exists(e | e.getId() = &#39;Patient.name.family&#39;);   // true</code></pre>
+<h2 id="3-terminology">3. Terminology</h2>
+<p>Provided by <code>ConformanceEngineContributor</code>; the work is in <code>ConformanceEngine.expand</code> and <code>contains</code>. Terminology is answered from the loaded resources and the base specification. Only with the model property <code>terminologyServer</code> set does a remote layer get asked; by default nothing leaves the machine (<code>defaultChainHasNoNetworkLayerAndMakesNoRequests</code>). The fallback layers are in the <a href="../images/diagrams/terminology-fallbacks.svg">terminology-fallbacks diagram</a>.</p>
+<h3 id="vsexpand"><code>vs.expand()</code></h3>
+<p>The contributor offers <code>expand()</code> and <code>contains()</code> on StructureDefinitions too (<code>contributesTo</code>), so <code>sd.expand()</code> is callable from EOL. What it does was not verified: no test calls it, and the code does not check the receiver type.</p>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>a <code>ValueSet</code></td>
+</tr>
+<tr class="even">
+<td>Returns</td>
+<td>a list of the concepts of the expansion, flattened: the <code>expansion.contains</code> components that have a <code>code</code>, with their nested <code>contains</code> collected into the same list; the order is the one the expansion produces (the tests sort before comparing)</td>
+</tr>
+<tr class="odd">
+<td>Side effects</td>
+<td>builds the chain on first use; no change to the value set</td>
+</tr>
+<tr class="even">
+<td>Errors</td>
+<td><code>NotExpandableException</code> (below)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vscontainssystem-code"><code>vs.contains(system, code)</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>a <code>ValueSet</code></td>
+</tr>
+<tr class="even">
+<td>Arguments</td>
+<td><code>system</code> (String), <code>code</code> (String)</td>
+</tr>
+<tr class="odd">
+<td>Returns</td>
+<td><code>true</code> or <code>false</code>: whether the code of the system is in the value set</td>
+</tr>
+<tr class="even">
+<td>Side effects</td>
+<td>as <code>expand()</code></td>
+</tr>
+<tr class="odd">
+<td>Errors</td>
+<td>as <code>expand()</code>; it never returns <code>false</code> for a value set that cannot be evaluated</td>
+</tr>
+</tbody>
+</table>
+<p>Offline behaviour verified by tests: an enumerated value set and a filter <code>concept is-a</code> or <code>descendent-of</code> over a loaded CodeSystem work (<code>enumeratedValueSetR4</code>, <code>hierarchyFilterOverLoadedCodeSystemR4</code>, and the R5 twins); several filters intersect (<code>severalFiltersIntersectR4</code>); a filter that selects nothing stays empty (<code>filtersThatSelectNothingStayEmptyR4</code>); an <code>exclude</code> with a filter excludes only what it selects (<code>excludeWithAFilterExcludesOnlyWhatItSelectsR4</code>). A CodeSystem that is only a stub (<code>content</code> = <code>not-present</code>, as SNOMED CT is in the core package) counts as not available (<code>snomedIsAWithTheBaseSpecLoadedIsStillNotExpandableR4</code>).</p>
+<p><code>NotExpandableException</code> extends <code>ConformanceEngineException</code>. <code>getMissing()</code> returns the canonical URL of the missing CodeSystem or ValueSet, or <code>null</code> when the failure has no single missing resource (for example an error from a terminology server). Messages are <code>ValueSet &lt;url&gt; is not expandable: &lt;reason&gt;</code> (<code>&lt;url&gt;</code> is <code>(no url)</code> for a value set without one), with these reasons:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Reason</th>
+<th><code>getMissing()</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>CodeSystem &lt;system&gt; is not loaded and no terminologyServer is configured</code></td>
+<td>the system</td>
+</tr>
+<tr class="even">
+<td><code>the imported ValueSet &lt;url&gt; is not loaded and no terminologyServer is configured</code></td>
+<td>the url without `</td>
+</tr>
+<tr class="odd">
+<td><code>the filter &lt;property&gt; &lt;op&gt; &lt;value&gt; over CodeSystem &lt;system&gt; is not supported offline (only concept is-a and descendent-of)</code></td>
+<td>the system</td>
+</tr>
+<tr class="even">
+<td><code>code &lt;value&gt; of the filter is not in CodeSystem &lt;system&gt;</code></td>
+<td>the system</td>
+</tr>
+<tr class="odd">
+<td><code>no terminology layer can expand it</code> / <code>no terminology layer can check membership</code></td>
+<td><code>null</code></td>
+</tr>
+<tr class="even">
+<td>the error text of the expansion outcome, or of an exception thrown by a layer such as the terminology server</td>
+<td><code>null</code></td>
+</tr>
+</tbody>
+</table>
+<p>Example from <code>FhirConformanceEngineTest.operationsFromEol</code>:</p>
+<pre><code>ValueSet.all.selectOne(v | v.getName() = &#39;sex&#39;).expand().size();                       // 2
+ValueSet.all.selectOne(v | v.getName() = &#39;mammals&#39;).contains(&#39;http://example.org/CodeSystem/animals&#39;, &#39;dog&#39;);   // true</code></pre>
+<p>(In the test the system is the constant <code>ANIMALS</code>, <code>http://example.org/CodeSystem/animals</code>.) The failure case is <code>snomedIsAOfflineIsNotExpandableR4</code>, which asserts the message contains <code>http://snomed.info/sct</code> and <code>getMissing()</code> equals it.</p>
+<h2 id="4-authoring">4. Authoring</h2>
+<p>Provided by <code>ConformanceAuthoring</code>. These operations create and edit conformance resources in the model as live HAPI objects. They know nothing about <code>kind</code>, so they also serve logical models stored as StructureDefinitions. The version-specific field access is behind <code>SdAccess</code> (<code>R4SdAccess</code>, <code>R5SdAccess</code>); the rules (paths, ids, placement, argument checks) exist once, in <code>ConformanceAuthoring</code>.</p>
+<p>Common rules:</p>
+<ul>
+<li><strong>Arguments are checked before anything changes.</strong> A failed call changes nothing (<code>addElementErrors</code>, <code>constrain</code>, <code>bindToErrors</code> assert this). Argument errors are <code>IllegalArgumentException</code>.</li>
+<li><strong>Empty text.</strong> A required text argument that is null or blank fails with <code>&lt;what&gt; must not be empty</code>, where <code>&lt;what&gt;</code> is shown in the tables as the quoted prefix.</li>
+<li><strong>Invalidation.</strong> Every operation ends by invalidating the model's indexes and bumping its generation (<code>FhirConformanceModel.invalidate()</code>), so new resources are visible at once and the next chain use rebuilds the chain (section 8).</li>
+<li><strong>Differential, not snapshot.</strong> Operations edit the differential. If the definition already has a snapshot and a differential element was changed, the definition is marked stale and the next <code>snapshot()</code> or <code>validate()</code> regenerates it. Editing an element that is in the snapshot list marks nothing.</li>
+<li><strong>No generation, no checking.</strong> They do not generate snapshots, compare with the base or validate. Call <code>snapshot()</code> and <code>validate()</code> for that.</li>
+<li><strong>Receiver forms.</strong> An operation contributor needs a receiver, so the creating operations come in two forms: <code>createProfile(url, baseUrl)</code> with any string as receiver (the receiver is ignored), or <code>url.createProfile(baseUrl)</code>.</li>
+</ul>
+<h3 id="creating-resources">Creating resources</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Call</th>
+<th>Receiver</th>
+<th>Returns</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>createProfile(url, baseUrl)</code></td>
+<td>any <code>String</code></td>
+<td>the new <code>StructureDefinition</code></td>
+<td>see below</td>
+</tr>
+<tr class="even">
+<td><code>url.createProfile(baseUrl)</code></td>
+<td><code>String</code> (the url)</td>
+<td>as above</td>
+<td>receiver other than a String: <code>createProfile with one argument/none needs the url as its target, but the target is &lt;Class&gt;</code></td>
+</tr>
+<tr class="odd">
+<td><code>createValueSet(url)</code></td>
+<td>any <code>String</code></td>
+<td>the new <code>ValueSet</code></td>
+<td>status <code>draft</code>, name the last path segment of the url</td>
+</tr>
+<tr class="even">
+<td><code>url.createValueSet()</code></td>
+<td><code>String</code> (the url)</td>
+<td>as above</td>
+<td>same receiver message with <code>createValueSet</code></td>
+</tr>
+<tr class="odd">
+<td><code>vs.include(system, codes)</code></td>
+<td><code>ValueSet</code></td>
+<td>the value set</td>
+<td><code>codes</code> is a collection (an EOL <code>Sequence</code>)</td>
+</tr>
+<tr class="even">
+<td><code>vs.include(system, code)</code></td>
+<td><code>ValueSet</code></td>
+<td>the value set</td>
+<td>one code</td>
+</tr>
+<tr class="odd">
+<td><code>vs.include(system)</code></td>
+<td><code>ValueSet</code></td>
+<td>the value set</td>
+<td>the whole system</td>
+</tr>
+</tbody>
+</table>
+<p><code>createProfile</code> fills the new StructureDefinition with <code>derivation</code> = <code>constraint</code>, <code>status</code> = <code>draft</code>, <code>abstract</code> = <code>false</code>, the given <code>url</code> and <code>baseDefinition</code>, and <code>name</code> = the last segment of the url (a trailing <code>/</code> and a <code>|version</code> are ignored). <code>type</code> and <code>kind</code> come from the base if it is loaded (<code>createProfileFromLoadedBase</code>: a loaded base of type <code>HumanName</code>, kind <code>complex-type</code>, gives the same). If the base is not loaded, the type is the last segment of <code>baseUrl</code> and the kind is <code>resource</code> for a core resource type, <code>complex-type</code> for another core type (a <code>baseUrl</code> starting with <code>http://hl7.org/fhir/StructureDefinition/</code>), and <code>ConformanceAuthoring.DEFAULT_KIND</code> (<code>resource</code>) otherwise. For a non-core unloaded base the type is a guess for the caller to correct (<code>createProfileKinds</code>). The resource is added to the model as if by <code>createInstance("Profile")</code>; it has no <code>version</code>.</p>
+<p><code>include</code> ensures a <code>compose.include</code> for the system. With codes, each code is listed once as a concept; calling again merges, without duplicates, in the order first given (<code>createValueSet and include</code> in <code>valueSets</code>). Including the whole system after a partial include widens it to the whole system (<code>includeWholeSystemWidens</code>).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Error</th>
+<th>Message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>blank url</td>
+<td><code>createProfile: the profile url must not be empty</code>; <code>createValueSet: the value set url must not be empty</code></td>
+</tr>
+<tr class="even">
+<td>blank base</td>
+<td><code>createProfile: the base definition url must not be empty</code></td>
+</tr>
+<tr class="odd">
+<td>the url is already loaded</td>
+<td><code>A resource with the url '&lt;url&gt;' already exists in the model; cannot create the profile</code>; <code>... cannot create the value set</code></td>
+</tr>
+<tr class="even">
+<td>no model in the module (and none bound)</td>
+<td><code>IllegalStateException</code>: <code>No FHIRConformance model is available to add the resource to</code></td>
+</tr>
+<tr class="odd">
+<td>the model cannot instantiate the type</td>
+<td><code>IllegalStateException</code>: <code>Cannot create a &lt;type&gt; in the model: &lt;message&gt;</code></td>
+</tr>
+<tr class="even">
+<td><code>include</code> receiver is not a ValueSet</td>
+<td><code>include needs a ValueSet as its target, but the target is &lt;Class&gt;</code></td>
+</tr>
+<tr class="odd">
+<td><code>include</code> blank system</td>
+<td><code>include: the code system must not be empty</code></td>
+</tr>
+<tr class="even">
+<td><code>include</code> blank code</td>
+<td><code>include: codes must not be blank</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="editing-elements">Editing elements</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Call</th>
+<th>Receiver</th>
+<th>Returns</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>sd.addElement(path)</code></td>
+<td><code>StructureDefinition</code></td>
+<td>the new element</td>
+</tr>
+<tr class="even">
+<td><code>sd.addElement(path, typeCode)</code></td>
+<td><code>StructureDefinition</code></td>
+<td>the new element, its single type set to <code>typeCode</code></td>
+</tr>
+<tr class="odd">
+<td><code>element.addElement(name)</code></td>
+<td><code>ElementDefinition</code></td>
+<td>the new child element</td>
+</tr>
+<tr class="even">
+<td><code>element.constrain(min, max)</code></td>
+<td><code>ElementDefinition</code></td>
+<td>the same element; <code>max</code> is an integer or a string such as <code>'*'</code></td>
+</tr>
+<tr class="odd">
+<td><code>element.bindTo(valueSetUrl, strength)</code></td>
+<td><code>ElementDefinition</code></td>
+<td>the same element</td>
+</tr>
+<tr class="even">
+<td><code>element.addSlice(name)</code></td>
+<td><code>ElementDefinition</code></td>
+<td>the new slice element</td>
+</tr>
+<tr class="odd">
+<td><code>element.sliceBy(discriminatorType, discriminatorPath, rules)</code></td>
+<td><code>ElementDefinition</code></td>
+<td>the same element</td>
+</tr>
+<tr class="even">
+<td><code>element.addMapping(identity, map)</code></td>
+<td><code>ElementDefinition</code></td>
+<td>the same element</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>addElement(path)</code></strong> takes the full path, in id syntax where a slice is involved: <code>Patient.identifier:ihi.system</code> has the path <code>Patient.identifier.system</code> and exactly that id. The element goes after the existing descendants of its parent, so the differential stays in document order (<code>addElementOrderAndIds</code>). The parent must exist, except that the root (<code>Patient</code>) may be absent from a differential; adding the root puts it first (<code>addElementRootAndType</code>). A slice added by path (<code>Patient.identifier:dva</code>) is placed after the sliced element's descendants and earlier slices and gets its <code>sliceName</code> (<code>addElement is slice-aware</code>, <code>slicesAndNestedIds</code>). The new element has <code>id</code> and <code>path</code> set; nothing else.</p>
+<p><strong><code>element.addElement(name)</code></strong> adds a child to the list the element is in (differential or snapshot) with id <code>&lt;element id&gt;.&lt;name&gt;</code>; the name must not contain <code>.</code> or <code>:</code>. Adding to a snapshot element does not mark the snapshot stale. Which list <code>addElement</code> edits is the model's to decide (<code>FhirConformanceModel.editsDifferential</code>, a hook): the conformance model's rule is the one above; the logical-model driver edits the differential of a model that derives from another definition, wherever the target element is, and marks the snapshot stale (<a href="../foundations/logical-driver.html#authoring-operations">logical driver</a>).</p>
+<p><strong><code>constrain(min, max)</code></strong> sets <code>min</code> and <code>max</code> (both written as text in the HAPI object). <strong><code>bindTo</code></strong> creates the binding or replaces the existing one; the strength is case-insensitive and stored lower-case, one of <code>required</code>, <code>extensible</code>, <code>preferred</code>, <code>example</code>; the signature matches the logical-model driver's <code>bindTo</code>. <strong><code>addSlice(name)</code></strong> adds an element with the same path, id <code>&lt;id&gt;:&lt;name&gt;</code> and <code>sliceName</code> set, after the element's descendants and existing slices; if the sliced element has no <code>slicing</code>, it gets the default (discriminator type <code>value</code>, path <code>$this</code>, rules <code>open</code>) because a snapshot cannot be generated otherwise; an existing slicing is kept (<code>sliceBy and errors</code>, <code>sliceByAndErrors</code>). <strong><code>sliceBy</code></strong> replaces the element's slicing with one discriminator and the rules. <strong><code>addMapping</code></strong> appends a mapping to the element.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Error</th>
+<th>Message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>addElement</code> receiver is not a StructureDefinition or element</td>
+<td><code>addElement needs a StructureDefinition (or an element) as its target, but the target is &lt;Class&gt;</code></td>
+</tr>
+<tr class="even">
+<td>blank path</td>
+<td><code>addElement: the path must not be empty</code></td>
+</tr>
+<tr class="odd">
+<td>malformed path (leading/trailing <code>.</code> or <code>:</code>, <code>..</code>, <code>:.</code>)</td>
+<td><code>addElement: malformed path '&lt;id&gt;'</code></td>
+</tr>
+<tr class="even">
+<td>path or id already in the list</td>
+<td><code>addElement: '&lt;id&gt;' already exists in the differential of &lt;url&gt;</code> (<code>snapshot</code> instead of <code>differential</code> for a snapshot element)</td>
+</tr>
+<tr class="odd">
+<td>parent missing</td>
+<td><code>addElement: unknown parent path '&lt;parent&gt;' for '&lt;id&gt;' in the differential of &lt;url&gt;; add the parent element first</code></td>
+</tr>
+<tr class="even">
+<td><code>element.addElement</code> given a path</td>
+<td><code>addElement on an element takes the name of a child, not a path: '&lt;path&gt;'</code></td>
+</tr>
+<tr class="odd">
+<td>element receiver ops on a non-element</td>
+<td><code>&lt;operation&gt; needs an ElementDefinition as its target, but the target is &lt;Class&gt;</code> (operation is <code>constrain</code>, <code>bindTo</code>, <code>addSlice</code>, <code>sliceBy</code> or <code>addMapping</code>)</td>
+</tr>
+<tr class="even">
+<td><code>addElement</code> on an element, or <code>addSlice</code>, when no model owns the element</td>
+<td><code>The element '&lt;id&gt;' does not belong to a StructureDefinition of a FHIRConformance model</code></td>
+</tr>
+<tr class="odd">
+<td><code>constrain</code> negative min</td>
+<td><code>constrain: min must not be negative, got &lt;min&gt;</code></td>
+</tr>
+<tr class="even">
+<td><code>constrain</code> bad max</td>
+<td><code>constrain: max must be a number or '*', got '&lt;max&gt;'</code></td>
+</tr>
+<tr class="odd">
+<td><code>constrain</code> max below min</td>
+<td><code>constrain: max &lt;max&gt; is below min &lt;min&gt;</code></td>
+</tr>
+<tr class="even">
+<td><code>bindTo</code> blank url</td>
+<td><code>bindTo: the value set url must not be empty</code></td>
+</tr>
+<tr class="odd">
+<td><code>bindTo</code> bad strength (also null)</td>
+<td><code>bindTo: unknown binding strength '&lt;strength&gt;'; expected one of required, extensible, preferred, example</code></td>
+</tr>
+<tr class="even">
+<td><code>addSlice</code> blank name</td>
+<td><code>addSlice: the slice name must not be empty</code></td>
+</tr>
+<tr class="odd">
+<td><code>addSlice</code> name contains <code>.</code>, <code>:</code> or whitespace</td>
+<td><code>addSlice: invalid slice name '&lt;name&gt;'</code></td>
+</tr>
+<tr class="even">
+<td><code>addSlice</code> on a slice</td>
+<td><code>addSlice: '&lt;id&gt;' is itself a slice; slice its parent element</code></td>
+</tr>
+<tr class="odd">
+<td><code>addSlice</code> of an existing slice</td>
+<td>the <code>addElement: '&lt;id&gt;' already exists ...</code> message</td>
+</tr>
+<tr class="even">
+<td><code>sliceBy</code> blank path</td>
+<td><code>sliceBy: the discriminator path must not be empty</code></td>
+</tr>
+<tr class="odd">
+<td><code>sliceBy</code> bad type</td>
+<td><code>sliceBy: unknown discriminator type '&lt;type&gt;'; expected one of [value, exists, pattern, type, profile, position]</code></td>
+</tr>
+<tr class="even">
+<td><code>sliceBy</code> bad rules</td>
+<td><code>sliceBy: unknown slicing rules '&lt;rules&gt;'; expected one of [closed, open, openAtEnd]</code></td>
+</tr>
+<tr class="odd">
+<td><code>addMapping</code> blank identity</td>
+<td><code>addMapping: the mapping identity must not be empty</code></td>
+</tr>
+</tbody>
+</table>
+<p>The contributor does not require an element to be owned by a model for <code>constrain</code>, <code>bindTo</code>, <code>sliceBy</code> and <code>addMapping</code>; the model is consulted only to mark a stale snapshot.</p>
+<p>Example, adapted from <code>ConformanceAuthoringTest.throughEol</code> (the test then asserts the differential ids <code>Patient.name</code>, <code>Patient.name.family</code>, <code>Patient.gender</code>):</p>
+<pre><code>var p = &#39;http://example.org/StructureDefinition/AuthoredPatient&#39;
+          .createProfile(&#39;http://hl7.org/fhir/StructureDefinition/Patient&#39;);
+var name = p.addElement(&#39;Patient.name&#39;);
+name.constrain(1, &#39;*&#39;);
+name.addElement(&#39;family&#39;).constrain(1, 1);
+var gender = p.addElement(&#39;Patient.gender&#39;);
+gender.bindTo(&#39;http://example.org/ValueSet/Gender&#39;, &#39;required&#39;);
+var vs = &#39;http://example.org/ValueSet/Gender&#39;.createValueSet();
+vs.include(&#39;http://s&#39;, Sequence{&#39;a&#39;, &#39;b&#39;});</code></pre>
+<p>Errors from EOL: the same test calls <code>p.addElement('Patient.a.b')</code> and checks that the message contains <code>unknown parent path 'Patient.a'</code>. The whole authoring scenario, in Java, is <code>AuthoringFixture.authorPatientProfile</code> (checked by <code>authoredPatientProfile</code>). <code>addMapping</code> through the contributor has no test of its own; the tests cover only the <code>SdAccess.addMapping</code> it calls (<code>sdAccessExtras</code>).</p>
+<h2 id="5-validation-and-fhirpath">5. Validation and FHIRPath</h2>
+<p>Provided by <code>ConformanceValidationContributor</code> (a separate class because it applies to any resource or element). Validation uses the FHIR library's instance validator over the model's chain, so it needs no network unless <code>terminologyServer</code> is set (<code>defaultConfigurationMakesNoNetworkRequests</code>), and it is lazy (<code>validationIsLazy</code>). Before validating, the model snapshots the profiles involved and every other loaded StructureDefinition it can; see the <a href="../views/process-view.html">process view, section 5</a> for why.</p>
+<h3 id="resourcevalidate-and-resourcevalidateprofileurl"><code>resource.validate()</code> and <code>resource.validate(profileUrl)</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>a resource (not a nested element) of the model's FHIR version, loaded, authored or parsed in the script</td>
+</tr>
+<tr class="even">
+<td>Arguments</td>
+<td><code>profileUrl</code> (String), optional</td>
+</tr>
+<tr class="odd">
+<td>Returns</td>
+<td>a list of <code>Issue</code> records, in the order the validator reports them, preceded by a not-found issue if the named profile is missing</td>
+</tr>
+<tr class="even">
+<td>Profiles checked</td>
+<td>those in <code>meta.profile</code>, plus <code>profileUrl</code>; with neither, the base resource definition. A conformance resource (StructureDefinition, ValueSet, ...) is validated against its own resource definition</td>
+</tr>
+<tr class="odd">
+<td>Side effects</td>
+<td>snapshots every loaded StructureDefinition that can be snapshotted, in place (a failure there is ignored and left to the validator); builds the chain; may build the validator once per chain</td>
+</tr>
+<tr class="even">
+<td>Errors</td>
+<td><code>ConformanceEngineException</code></td>
+</tr>
+</tbody>
+</table>
+<p>The result contains <code>information</code> and <code>warning</code> issues too, so "has no errors" is a filter on severity, and "has no issues at all" is <code>isEmpty()</code> (Javadoc of the contributor; <code>evlOverStructureDefinitions</code>, <code>evlCritiqueOverValidate</code>).</p>
+<p>A profile that is not loaded is never a pass: the result starts with an <code>error</code> issue whose message is <code>Profile &lt;profileUrl&gt; could not be found in the loaded definitions</code> + <code> (useBaseSpec=false, so the base specification is not available)</code> (only when <code>useBaseSpec</code> is false) + <code>, so the resource was not validated against it</code>; its <code>code</code> is <code>not-found</code> and <code>location</code>, <code>expression</code> and <code>key</code> are <code>null</code>. A versioned url such as <code>&lt;url&gt;|1.0</code> that no loaded definition has is the same (<code>unresolvedProfileIsAnErrorNotAPass</code>).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Error</th>
+<th>Message</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>receiver is not a resource</td>
+<td><code>validate() needs a resource, not &lt;receiver&gt;</code></td>
+</tr>
+<tr class="even">
+<td>no model owns the resource and none has its FHIR version</td>
+<td><code>No FHIRConformance model of the resource's FHIR version is available</code></td>
+</tr>
+<tr class="odd">
+<td>the validator throws</td>
+<td><code>Validation failed: &lt;message&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>Which model: the model that owns the target; for a resource owned by no model, the first model whose <code>fhirVersion</code> equals the version of the object (R5 if the class is in <code>org.hl7.fhir.r5.</code>, otherwise R4).</p>
+<p>Example from <code>ConformanceValidationTest.issuesAreNavigableFromEol</code> (the test binds the resource to <code>p</code>; <code>PROFILE</code> is the authored profile's url):</p>
+<pre><code>p.validate(PROFILE).exists(i | i.severity = &#39;error&#39; and i.getMessage().contains(&#39;Patient.name&#39;));   // true for a Patient without a name
+p.validate(PROFILE).select(i | i.severity = &#39;error&#39;).isEmpty();                                  // true for a conforming instance</code></pre>
+<p>The EVL form is tested in <code>evlCritiqueOverValidate</code>:</p>
+<pre><code>context ValueSet {
+  critique FhirValid {
+    check : self.validate().select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;).isEmpty()
+    message : &#39;Invalid: &#39; + self.validate().select(i | i.severity = &#39;error&#39;).collect(i | i.getMessage()).concat(&#39;; &#39;)
+  }
+}</code></pre>
+<h3 id="xevaluatefhirpath"><code>x.evaluate(fhirpath)</code></h3>
+<table>
+<tbody>
+<tr class="odd">
+<td>Receiver</td>
+<td>a resource or an element (any <code>IBase</code> that is not a primitive)</td>
+</tr>
+<tr class="even">
+<td>Arguments</td>
+<td><code>fhirpath</code> (String)</td>
+</tr>
+<tr class="odd">
+<td>Returns</td>
+<td>a list of the results. A primitive result that is a boolean, integer, decimal or long is returned as a Java <code>Boolean</code>, <code>Integer</code>, <code>BigDecimal</code> or <code>Long</code>; every other primitive (strings, dates, codes) as its string form; complex values stay HAPI objects</td>
+</tr>
+<tr class="even">
+<td>Side effects</td>
+<td>builds the chain; keeps a FHIRPath engine per chain, in a context of its own so that the shared cached <code>FhirContext</code> is not changed</td>
+</tr>
+<tr class="odd">
+<td>Errors</td>
+<td><code>ConformanceEngineException</code>: <code>FHIRPath '&lt;expression&gt;': &lt;engine message&gt;</code> for a syntax or evaluation error; <code>No FHIRConformance model of the resource's FHIR version is available</code> as above</td>
+</tr>
+</tbody>
+</table>
+<p>Example from <code>fhirPathOnAResourceAndOnAnElement</code> (the test binds the parsed resource to <code>p</code>): <code>p.evaluate('name.family')</code> is <code>Sequence{'Smith', 'Jones'}</code>, <code>p.evaluate('name.given.count() + 1')</code> is <code>Sequence{3}</code>, <code>p.name.first().evaluate('given')</code> is <code>Sequence{'Jo', 'Al'}</code>. For a bad expression <code>invalidFhirPathIsAnEolError</code> asserts an <code>EolRuntimeException</code> whose message contains <code>FHIRPath 'name.('</code>.</p>
+<h3 id="the-issue-record">The <code>Issue</code> record</h3>
+<p><code>Issue</code> is a Java record with <code>getX()</code> accessors, so EOL property syntax works (<code>i.severity</code>). <code>message</code> is an EOL keyword; write <code>i.getMessage()</code> (<code>README.md</code>).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>severity</code></td>
+<td>String</td>
+<td><code>fatal</code>, <code>error</code>, <code>warning</code> or <code>information</code> (the validator's severity code)</td>
+</tr>
+<tr class="even">
+<td><code>code</code></td>
+<td>String</td>
+<td>the validator's message id (the issue type); <code>not-found</code> for the synthetic missing-profile issue</td>
+</tr>
+<tr class="odd">
+<td><code>message</code></td>
+<td>String</td>
+<td>the validator's message text</td>
+</tr>
+<tr class="even">
+<td><code>location</code></td>
+<td>String</td>
+<td>the validator's location string: the element path, with <code> (at line[..])</code> where known; <code>null</code> if none</td>
+</tr>
+<tr class="odd">
+<td><code>expression</code></td>
+<td>String</td>
+<td><code>location</code> without a trailing <code> (at ...)</code> part, so the path of the offending element; <code>null</code> if no location</td>
+</tr>
+<tr class="even">
+<td><code>key</code></td>
+<td>String</td>
+<td>the key of the failed invariant, extracted from a message of the form <code>Constraint failed: &lt;key&gt;:</code> (case-insensitive on the first letter); <code>null</code> for any other issue (<code>invariantFailureReportsTheConstraintKey</code>, <code>baseSpecInvariantIsReportedWithItsKey</code>, <code>constraintKeyIsReadFromTheValidatorMessage</code>)</td>
+</tr>
+</tbody>
+</table>
+<p><code>isError()</code> is true for <code>error</code> and <code>fatal</code>; the tests call it from Java only. <code>toString()</code> is <code>&lt;severity&gt; &lt;location&gt;: &lt;message&gt;</code> (the location and its colon only when there is a location), which is what a constraint message built with <code>i.toString()</code> shows.</p>
+<h2 id="6-properties-on-conformance-objects">6. Properties on conformance objects</h2>
+<p>The model's property getter and setter are the core driver's (<code>FhirPropertyGetter</code>, <code>FhirPropertySetter</code>), plus three additions (<code>FhirConformancePropertyGetter</code>, <code>FhirConformancePropertySetter</code>).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>On</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>element.children</code></td>
+<td>an <code>ElementDefinition</code></td>
+<td>as <code>getChildren()</code></td>
+</tr>
+<tr class="even">
+<td><code>element.parent</code></td>
+<td>an <code>ElementDefinition</code></td>
+<td>as <code>getParent()</code></td>
+</tr>
+<tr class="odd">
+<td>a boolean-valued single-cardinality primitive, such as <code>element.mustSupport</code></td>
+<td>any HAPI composite</td>
+<td>read as a Java <code>Boolean</code>, <code>false</code> when unset, so it can be a predicate: `ElementDefinition.all.select(e</td>
+</tr>
+<tr class="even">
+<td>any property assignment <code>x.p = v</code> through EOL</td>
+<td>any HAPI object</td>
+<td>delegates to the core setter, then calls <code>model.changed()</code> even if the assignment throws: the generation counter moves (the chain is rebuilt on next use), the canonical index is dropped, the cached element trees are dropped; the element index is kept</td>
+</tr>
+</tbody>
+</table>
+<p>Assignment through EOL does not mark a snapshot stale: only the authoring operations do (<code>markSnapshotStale</code> is called by <code>ConformanceAuthoring</code> alone). After changing a differential element by assignment, a definition that has a snapshot keeps it until you regenerate it yourself. The setter is not reached by Java code that changes HAPI objects directly; call <code>model.invalidate()</code> then (<code>eolMutationIsVisibleToValidate</code> shows the EOL path, where no manual invalidation is needed).</p>
+<p>Other property values come back as the core driver returns them: HAPI objects, for example <code>sd.url</code> is a HAPI <code>UriType</code>, not a <code>String</code> (<code>propertyAccessIsTheCoreDriversOwn</code>).</p>
+<h2 id="7-r4-and-r5">7. R4 and R5</h2>
+<p>Every authoring, snapshot, terminology and validation case in the test classes runs for both versions (<code>ConformanceAuthoringTest</code> as a dynamic test per version, <code>ConformanceValidationTest</code> over <code>VERSIONS = { "R4", "R5" }</code>, <code>FhirConformanceEngineTest</code> with R4 and R5 twins of its snapshot and terminology tests). The model version is the property <code>fhirVersion</code> (<code>R4</code> default, <code>R5</code>); any other value fails the load with <code>Unsupported fhirVersion '&lt;value&gt;': expected R4 or R5</code>.</p>
+<p>The operations behave the same. <code>R4SdAccess</code> and <code>R5SdAccess</code> differ only in their imports. The differences that exist are internal and visible only in what they require or how they are reached:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Aspect</th>
+<th>R4</th>
+<th>R5</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Core package read by <code>useBaseSpec</code></td>
+<td><code>hl7.fhir.r4.core#4.0.1</code></td>
+<td><code>hl7.fhir.r5.core#5.0.0</code></td>
+</tr>
+<tr class="even">
+<td>Snapshot generation</td>
+<td>the chain's <code>SnapshotGeneratingValidationSupport</code></td>
+<td><code>ProfileUtilities</code> called directly, because HAPI 8.0.0's support layer leaves the R5 snapshot empty (comment on <code>ConformanceEngine.generateR5</code>)</td>
+</tr>
+<tr class="odd">
+<td>ValueSet filter resolution, <code>hasSnapshot</code>, differential ordering</td>
+<td>R4 classes</td>
+<td>the same logic on R5 classes, in separate branches</td>
+</tr>
+<tr class="even">
+<td>FHIRPath context</td>
+<td><code>FhirContext.forR4()</code></td>
+<td><code>FhirContext.forR5()</code></td>
+</tr>
+<tr class="odd">
+<td>Which model validates an unowned resource</td>
+<td>a model with <code>fhirVersion</code> R4</td>
+<td>a model with <code>fhirVersion</code> R5</td>
+</tr>
+<tr class="even">
+<td>Receiver types</td>
+<td><code>org.hl7.fhir.r4.model.*</code></td>
+<td><code>org.hl7.fhir.r5.model.*</code></td>
+</tr>
+</tbody>
+</table>
+<p>A script mixing both versions needs one model per version. Operations on a resource find the right model by ownership or by version as described in the tables above.</p>
+<h2 id="8-what-is-visible-after-authoring">8. What is visible after authoring</h2>
+<p>"Visible" means what a later query in the same module sees without reloading. <code>X.all</code> and <code>X.allInstances()</code> are the same query. The model builds its indexes lazily, and every operation below invalidates them, so no manual step is needed when the change is made through EOL (the authoring operations, <code>delete</code>, assignment). Direct HAPI changes in Java need <code>model.invalidate()</code>.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Action</th>
+<th><code>resolve(url)</code></th>
+<th><code>StructureDefinition.all</code> / <code>ValueSet.all</code></th>
+<th><code>Profile.all</code></th>
+<th><code>ElementDefinition.all</code> (alias <code>ElementDef</code>)</th>
+<th>Navigation (<code>children</code>, <code>parent</code>, <code>owns</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>createProfile</code></td>
+<td>the new profile, by its url (no `</td>
+<td>version`: it has none)</td>
+<td>included</td>
+<td>included (derivation <code>constraint</code>)</td>
+<td>unchanged until the profile has elements</td>
+</tr>
+<tr class="even">
+<td><code>createValueSet</code></td>
+<td>the new value set</td>
+<td><code>ValueSet.all</code> includes it</td>
+<td>not applicable</td>
+<td>unchanged</td>
+<td>not applicable</td>
+</tr>
+<tr class="odd">
+<td><code>include</code></td>
+<td>unchanged</td>
+<td>unchanged (same object, more compose)</td>
+<td>not applicable</td>
+<td>unchanged</td>
+<td>not applicable</td>
+</tr>
+<tr class="even">
+<td><code>sd.addElement</code> / <code>element.addElement</code> / <code>addSlice</code> on a definition with no snapshot</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>the new element is in the list (the index is rebuilt on each <code>ElementDefinition</code> query)</td>
+<td>yes: the element is owned, the tree includes it</td>
+</tr>
+<tr class="odd">
+<td>the same on a definition that has a snapshot</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>the list still holds the snapshot elements; the new differential element is not in it</td>
+<td>yes: the differential list is indexed too, so <code>owns</code>, <code>children</code> and <code>parent</code> work for it</td>
+</tr>
+<tr class="even">
+<td><code>constrain</code>, <code>bindTo</code>, <code>sliceBy</code>, <code>addMapping</code></td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged (same objects, edited in place)</td>
+<td>unchanged</td>
+</tr>
+<tr class="odd">
+<td>any authoring edit of a differential element when a snapshot exists</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>still the old snapshot elements until <code>snapshot()</code> or <code>validate()</code> regenerates</td>
+<td>unchanged</td>
+</tr>
+<tr class="even">
+<td><code>sd.snapshot()</code> that generates</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>now lists the snapshot elements instead of the differential ones</td>
+<td>yes, for both lists</td>
+</tr>
+<tr class="odd">
+<td><code>x.p = v</code> (assignment through EOL), e.g. <code>p.url = ...</code></td>
+<td>the old url no longer resolves, the new one does</td>
+<td>unchanged</td>
+<td>recomputed on each query from <code>derivation</code></td>
+<td>unchanged (index kept; trees dropped)</td>
+<td>trees recomputed</td>
+</tr>
+<tr class="even">
+<td><code>delete x</code> of a resource</td>
+<td>no longer resolves</td>
+<td>removed</td>
+<td>removed</td>
+<td>its elements leave the list on the next query</td>
+<td><code>owns</code> is false</td>
+</tr>
+<tr class="odd">
+<td><code>delete x</code> of an element</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>unchanged</td>
+<td>removed on the next query; the element is removed from the snapshot or differential list of its definition</td>
+<td>the tree is recomputed</td>
+</tr>
+</tbody>
+</table>
+<p>Verified by <code>visibleToTheModel</code>, <code>elementIndexFollowsAuthoring</code> and <code>throughEol</code> in <code>ConformanceAuthoringTest</code> (the last moves a profile's url with <code>url = ...</code> and checks that the old url stops resolving), and <code>eolMutationIsVisibleToValidate</code> in <code>ConformanceValidationTest</code>. The row for deleting a resource follows <code>FhirConformanceModel.deleteElement</code>; no test in the conformance bundle was found that deletes a resource, so that row is from the code only. Also from the code and not from a test: that an edit through assignment leaves the snapshot's stale mark alone (section 6).</p>
+<p>One more consequence: an authoring operation bumps the generation, so the next <code>snapshot()</code> on a definition that needs generation, <code>expand()</code>, <code>contains()</code>, <code>validate()</code> or <code>evaluate()</code> rebuilds the chain. Only the base-specification layer survives a rebuild (<a href="../views/process-view.html">process view</a>); a script that alternates many authoring calls with validation pays for a rebuild each time.</p>
+<h2 id="9-exception-types">9. Exception types</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Raised by</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ConformanceEngineException</code> (<code>RuntimeException</code>)</td>
+<td>snapshot, terminology, validation, FHIRPath, <code>modelOf</code> lookups</td>
+<td>the engine cannot answer; the message names what is missing</td>
+</tr>
+<tr class="even">
+<td><code>NotExpandableException</code> (extends the above)</td>
+<td><code>expand</code>, <code>contains</code></td>
+<td>a value set depends on something not available; <code>getMissing()</code> names it</td>
+</tr>
+<tr class="odd">
+<td><code>IllegalArgumentException</code></td>
+<td>authoring</td>
+<td>a malformed argument or a wrong receiver; thrown before anything changes</td>
+</tr>
+<tr class="even">
+<td><code>IllegalStateException</code></td>
+<td><code>createProfile</code>, <code>createValueSet</code></td>
+<td>no model to add to, or the model cannot instantiate the type</td>
+</tr>
+<tr class="odd">
+<td><code>ConformanceEngineException</code>: <code>The resource does not belong to a FHIRConformance model</code></td>
+<td><code>snapshot()</code>, <code>expand()</code>, <code>contains()</code></td>
+<td>the resource is owned by no model and zero or several models are available</td>
+</tr>
+</tbody>
+</table>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../views/process-view.html">Process view</a>: the chain, lazy build, shield copies, invalidation and threading behind these operations.</li>
+<li><a href="../views/logical-view.html">Logical view</a>: the classes named here and their bundles.</li>
+<li><a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a> and <a href="../philosophy/concepts.html">Concepts</a>: what a conformance model is for.</li>
+<li><a href="../views/scenario-view.html">Scenario view</a>: the operations used in end-to-end scenarios.</li>
+<li>Tests cited above: <code>bundles/org.eclipse.epsilon.emc.fhir.conformance/src-test/org/eclipse/epsilon/emc/fhir/conformance/</code> (<code>ConformanceAuthoringTest</code>, <code>ConformanceValidationTest</code>, <code>FhirConformanceEngineTest</code>, <code>FhirConformanceEolTest</code>); <code>tests/org.eclipse.epsilon.emc.fhir.osgi/.../OperationContributorInstallTest.java</code>.</li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code> for the decisions (D4 navigation, D5 lazy chain, D7 validation, D8 authoring) and <code>openspec/changes/logical-definition-fold-in/design.md</code> for the convergence of the logical driver onto this one. The logical driver's own contributor (<code>LogicalModelAuthoring</code>: <code>createLogicalModel</code>, <code>addRoot</code>, <code>addChild</code>, <code>addBackbone</code>, <code>declareMappingIdentity</code>) is described in the <a href="../foundations/logical-driver.html">logical driver</a>; it shares <code>bindTo</code>, <code>addMapping</code> and <code>addElement</code> with this page.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>Whether <code>Issue.isError()</code> can be called from EOL as <code>i.isError()</code>: the tests use it from Java only, and the EOL tests use <code>i.severity</code>.</li>
+<li><code>addMapping</code> on an element through the contributor has no test; only <code>SdAccess.addMapping</code> is covered (<code>sdAccessExtras</code>).</li>
+<li>Deleting a resource or an element with the EOL <code>delete</code> statement is described from <code>FhirConformanceModel.deleteElement</code>; no conformance-bundle test was found for it.</li>
+<li>When several FHIRConformance models are in one module, which one receives <code>createProfile</code> is the first in the repository (<code>targetModel</code>); there is no way to choose another from EOL except binding the contributor in Java. No test covers two models.</li>
+<li>The wording of how a Java exception is wrapped in EOL (type and nesting) depends on the Epsilon build and was not verified here; the tests match on message text.</li>
+<li>The exact set of Epsilon builds that need the <code>FhirOperationContributors</code> preamble rests on the README and the Javadoc (2.9.0.202610022019); it was not re-tested.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/conformance-operations.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

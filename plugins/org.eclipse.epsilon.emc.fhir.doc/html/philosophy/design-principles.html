@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Design principles - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="design-principles">Design principles</h1>
+<p>These are the rules the conformance driver is built on, each with the reason and the place where the decision is recorded. They follow from the <a href="../philosophy/index.html">central bet</a> that FHIR objects are the model. The principles are: version-agnostic access over R4 and R5, laziness, honesty about limits, operations as contributors, and a short list of things that were deliberately dropped. Where a rule is about the code, the class is named so you can check it.</p>
+<h2 id="1-the-fhir-object-is-the-model">1. The FHIR object is the model</h2>
+<p>Do not copy FHIR into something else. Epsilon property access goes straight to the HAPI object, through the same <code>FhirTypeResolver</code>, <code>FhirPropertyGetter</code> and <code>FhirPropertySetter</code> as the core <code>FHIR</code> driver. <code>FhirConformanceModel</code> extends Epsilon's <code>Model</code> and composes these delegates; it does not subclass <code>FhirModel</code>, because that class is source-oriented (file or server, resource-type filter) and its <code>createInstance</code>/<code>store</code> semantics would be wrong here (<code>conformance-on-hapi/design.md</code>, D1).</p>
+<p>Names follow HAPI. <code>StructureDefinition.allInstances()</code>, <code>ValueSet.allInstances()</code> and so on use HAPI resource type names (D3). Two compatibility aliases exist: <code>Profile</code> (a StructureDefinition with <code>derivation = constraint</code>) and <code>ElementDefinition</code> / <code>ElementDef</code> (the flattened snapshot elements of all loaded StructureDefinitions, differential elements where there is no snapshot). The element types of the old model with no HAPI counterpart (<code>TypeRef</code>, <code>Binding</code>, <code>Constraint</code>, ...) are gone. You reach their content by navigation: <code>element.type</code>, <code>element.binding</code>, <code>element.constraint</code>.</p>
+<p>A short example, using only what the model gives you:</p>
+<pre><code>// Which required bindings do loaded profiles declare?
+var required = ElementDefinition.allInstances()
+    .select(e | e.hasBinding() and e.binding.getStrength().toCode() = &quot;required&quot;);
+required.size().println();</code></pre>
+<p>This is the shape used by <code>examples/conformance-reporting/mustsupport-analysis.eol</code>. Note the HAPI getters (<code>getStrength().toCode()</code>): they return plain values that compare with EOL strings, whereas property syntax on a primitive returns a HAPI primitive object (README, "Migrating scripts").</p>
+<p>Cross-references stay what FHIR says they are: canonical URL strings. Following one is an explicit operation, <code>resolve()</code>, which returns the loaded resource or <code>null</code>, never an exception (D4):</p>
+<pre><code>var base = profile.baseDefinition.resolve();
+if (base &lt;&gt; null) { base.getName().println(); }</code></pre>
+<h2 id="2-version-agnostic-access-over-r4-and-r5">2. Version-agnostic access over R4 and R5</h2>
+<p>One driver serves both FHIR versions. The <code>fhirVersion</code> property (<code>R4</code>, the default, or <code>R5</code>) selects a HAPI <code>FhirContext</code>, and the model holds whatever objects that context parses: R4 objects in an R4 model, R5 objects in an R5 model (D2). Anything other than <code>R4</code> or <code>R5</code> fails the load with <code>Unsupported fhirVersion '...': expected R4 or R5</code> (<code>FhirConformanceModel.createContext</code>).</p>
+<p>The reason is that the FHIR library has a version-neutral layer, and the design uses it instead of writing R4 and R5 adapters. All engines are reached through HAPI's <code>ValidationSupportChain</code>, <code>FhirValidator</code> and <code>FhirContext</code>-based FHIRPath. The one place where code must know the version is object construction, and it is confined to a small internal interface: <code>SdAccess</code> with <code>R4SdAccess</code> and <code>R5SdAccess</code> (<code>logical-definition-fold-in/design.md</code>, D4, and its "Notes from conformance authoring"). Authoring operations, which have to build version-specific <code>ElementDefinition</code>s, go through it. R5 snapshot generation calls <code>ProfileUtilities</code> directly, because HAPI 8.0.0's <code>SnapshotGeneratingValidationSupport</code> leaves R5 snapshots empty (<code>conformance-on-hapi/tasks.md</code>, task 2.2, deviation (b)).</p>
+<p>What this means for you:</p>
+<ul>
+<li>A script sees version-native shapes. It does not see a normalised "FHIR" abstraction. The README migration table shows the differences that matter (<code>getEquivalence()</code> in R4 against <code>getRelationship()</code> in R5 for a ConceptMap target).</li>
+<li>The same script shape works on both versions where FHIR itself is the same. The tests are parameterised over R4 and R5 (for example <code>ConformanceValidationTest</code>, <code>ConformanceAuthoringTest</code>).</li>
+<li>A model has one version. The version is a property of the model, not of a script.</li>
+</ul>
+<p>The trade-off recorded for R5 differences is that "property access goes through the terser, so scripts see version-native shapes; tests run R4 and R5" (<code>conformance-on-hapi/design.md</code>, Risks).</p>
+<h2 id="3-lazy-by-default">3. Lazy by default</h2>
+<p>Loading a model parses files and indexes resources by canonical URL. It does not build a validator. The validation-support chain, which is expensive, is built on the first operation that needs it (<code>snapshot()</code>, <code>validate()</code>, <code>evaluate()</code>, <code>expand()</code>, <code>contains()</code>), and rebuilt only when the model's resources change (D5; <code>ConformanceEngine</code> Javadoc). The order of the chain, as built in <code>ConformanceEngine.chain</code>:</p>
+<ol type="1">
+<li>the loaded resources;</li>
+<li>the base specification (when <code>useBaseSpec</code> is true, the default);</li>
+<li>snapshot generation;</li>
+<li>a remote terminology server, only if <code>terminologyServer</code> is set;</li>
+<li>in-memory terminology, then common code systems.</li>
+</ol>
+<p>The base specification is read once and kept across rebuilds. It comes from the FHIR package cache (<code>~/.fhir/packages/hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code>), because the <code>hapi-fhir-validation-resources</code> jars that <code>DefaultProfileValidationSupport</code> needs are not vendored (D5). The spike behind D5 measured 1543 resources in roughly 3.5 to 4 seconds for R5, which is the reason for the laziness. A test asserts the behaviour: loading and <code>allInstances()</code> leave the chain unbuilt, the first <code>snapshot()</code> builds it, and a later invalidation rebuilds the chain without re-reading the base specification (<code>FhirConformanceEngineTest.chainIsBuiltLazilyAndTheBaseSpecificationReadOnce</code>).</p>
+<p>Snapshots follow the same rule. They are generated on first need and cached on the StructureDefinition object. <code>generateSnapshots=true</code> forces an eager pass at the end of load.</p>
+<p><strong>No network by default.</strong> The default terminology is local: it resolves from the loaded CodeSystems and ValueSets. Setting <code>terminologyServer=&lt;url&gt;</code> puts a remote layer ahead of the in-memory one. The reason is determinism and CI: "test determinism and no network in CI" (D6). <code>ConformanceValidationTest.defaultConfigurationMakesNoNetworkRequests</code> counts connection attempts with a <code>ProxySelector</code> and asserts none.</p>
+<p><strong>Fail loudly, with names.</strong> The base specification is never downloaded. If it is missing, the error names the package: <code>useBaseSpec=true needs the FHIR core package hl7.fhir.r4.core#4.0.1 in the FHIR package cache (...), which does not contain it: add it to the cache or set useBaseSpec=false</code> (<code>ConformanceEngine.baseSpec</code>). A snapshot that cannot be generated names the missing base definition, and a missing package at load names its id and version (<code>FhirConformanceLoadErrorTest.missingPackageThrowsNamingIdAndVersion</code>).</p>
+<h2 id="4-honesty-about-limits">4. Honesty about limits</h2>
+<p>The driver tells you when it cannot answer. It does not return an empty result or a pass that looks like an answer.</p>
+<ul>
+<li><p><strong>Not-expandable.</strong> A ValueSet that depends on a CodeSystem or ValueSet that is not loaded cannot be expanded offline. <code>expand()</code> and <code>contains()</code> raise <code>NotExpandableException</code>, with a message beginning <code>ValueSet &lt;url&gt; is not expandable:</code>, and <code>getMissing()</code> returns the canonical URL that was needed, or null when the failure has no single missing resource, for example when the terminology layer reports an error (<code>NotExpandableException</code>; D6; spec requirement "Explicit result when a value set cannot be expanded offline" in <code>specs/conformance-terminology/spec.md</code>). The test case is a SNOMED <code>is-a</code> value set, which stays not-expandable offline even with the base specification loaded (<code>FhirConformanceEngineTest</code>, <code>snomedIsAWithTheBaseSpecLoadedIsStillNotExpandableR4</code> and <code>...R5</code>).</p>
+<pre><code>// raises an error whose message names the missing system when it cannot be checked offline
+var found = valueSet.contains(&quot;http://snomed.info/sct&quot;, &quot;73211009&quot;);</code></pre></li>
+<li><p><strong>Validation reports what it could not check.</strong> <code>validate()</code> returns warnings and information as well as errors, for example a binding that cannot be checked offline. So "has no errors" is the correct check, and <code>isEmpty()</code> is the stricter one (README, "Validation and FHIRPath on a conformance model"; D6).</p></li>
+<li><p><strong>A profile that is not loaded is an error, not a pass.</strong> The FHIR validator skips a requested profile it cannot find, which would report the resource as conformant. <code>ConformanceEngine.validate</code> checks first and returns an <code>error</code> issue <code>Profile &lt;url&gt; could not be found in the loaded definitions ... so the resource was not validated against it</code>.</p></li>
+<li><p><strong>Nothing is swallowed at load.</strong> The old driver caught every load error and produced an empty model. Task 1.1b of <code>conformance-on-hapi/tasks.md</code> replaced that with <code>EolModelLoadingException</code>s that name the problem.</p></li>
+<li><p><strong>Mutations are not silently stale.</strong> The engine drops cached conversions of resources when the chain is rebuilt, and <code>snapshot()</code> regenerates a snapshot when an authoring operation has edited the differential since (<code>ConformanceEngine.forgetConversion</code>; <code>FhirConformanceModel.snapshot</code> Javadoc). Snapshots of other definitions derived from an edited one are not refreshed; that limit is documented in the same Javadoc.</p></li>
+</ul>
+<h2 id="5-operations-as-contributors-not-generated-api">5. Operations as contributors, not generated API</h2>
+<p>An Ecore metamodel gives you derived features as generated code (<code>profile.elements</code>, <code>binding.resolvedValueSet</code>). Here the objects are HAPI objects, which cannot be extended with new properties. What a script needs beyond HAPI's own getters is provided as Epsilon operation contributors that compute their answer on demand:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Contributor</th>
+<th>Operations</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ConformanceOperationContributor</code></td>
+<td><code>element.getChildren()</code>, <code>element.getParent()</code>, <code>canonical.resolve()</code></td>
+</tr>
+<tr class="even">
+<td><code>ConformanceEngineContributor</code></td>
+<td><code>sd.snapshot()</code>, <code>vs.expand()</code>, <code>vs.contains(system, code)</code></td>
+</tr>
+<tr class="odd">
+<td><code>ConformanceValidationContributor</code></td>
+<td><code>r.validate()</code>, <code>r.validate(profileUrl)</code>, <code>x.evaluate('fhirpath')</code></td>
+</tr>
+<tr class="even">
+<td><code>ConformanceAuthoring</code></td>
+<td><code>createProfile</code>, <code>addElement</code>, <code>constrain</code>, <code>bindTo</code>, <code>addSlice</code>, <code>createValueSet</code>, <code>include</code></td>
+</tr>
+</tbody>
+</table>
+<p>The reasons, from the design:</p>
+<ul>
+<li>The tree structure is not stored. HAPI element lists are flat, so <code>children</code> and <code>parent</code> are computed from path and <code>id</code> (and <code>sliceName</code> for slices) inside the owning StructureDefinition (D4). The operations are named <code>getChildren()</code> and <code>getParent()</code> because HAPI's own <code>Base.children()</code> would shadow an EOL operation <code>children()</code>; the property syntax <code>element.children</code> is served by the model's property getter.</li>
+<li>Engines are not a new engine. EVL integration is an adapter: you write a <code>critique</code> or <code>constraint</code> that calls <code>validate()</code>. An automatic pre-pass that turns every validation error into an unsatisfied constraint was deferred, because it needs EVL module internals (<code>conformance-on-hapi/tasks.md</code>, task 4.4; D7).</li>
+<li>The authoring surface is a thin separate class on HAPI objects, independent of <code>kind</code>, so the logical-model driver reuses it (D8): <code>bindTo</code>, <code>addMapping</code> and <code>addElement</code> are the same code on both drivers. Paths and ids are computed at call time, replacing the Ecore <code>EContentAdapter</code> approach.</li>
+</ul>
+<p>An example of the two together, authoring a profile and checking an instance against it:</p>
+<pre><code>// &quot;patient&quot; is a Patient resource the script already holds
+var url = &quot;http://example.org/StructureDefinition/MyPatient&quot;;
+var p = url.createProfile(&quot;http://hl7.org/fhir/StructureDefinition/Patient&quot;);
+p.addElement(&quot;Patient.name&quot;).constrain(1, &quot;*&quot;);
+var errors = patient.validate(url).select(i | i.severity = &quot;error&quot;);</code></pre>
+<p>The operations are those exercised in <code>ConformanceAuthoringTest</code> and <code>ConformanceValidationTest</code>. <code>createProfile</code> takes a string target (<code>url.createProfile(baseUrl)</code>) or two arguments with any string target (<code>conformance-on-hapi/tasks.md</code>, task 5.1).</p>
+<p><strong>The cost of contributors.</strong> They are registered through the extension point <code>org.eclipse.epsilon.common.dt.operationContributor</code>, and headless Ant tasks of Epsilon builds before 2.9.0.202610022019 do not discover them. For those, scripts start with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code>, which is a no-op where discovery already works (<code>logical-definition-fold-in/design.md</code>, D7 and its update note). Each contributor can also be constructed bound to one model for use from Java.</p>
+<h2 id="6-what-was-deliberately-dropped">6. What was deliberately dropped</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Dropped</th>
+<th>Why</th>
+<th>Recorded in</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>The Ecore conformance metamodel (<code>FhirConformance.ecore</code>, bundle <code>...conformance.metamodel</code>, Exeed annotations)</td>
+<td>A lossy copy that could not be given to the FHIR engines; a second model to maintain.</td>
+<td><code>conformance-on-hapi/design.md</code> D9; <code>fhir-views-on-library/proposal.md</code></td>
+</tr>
+<tr class="even">
+<td><code>FhirConformanceModel extends EmfModel</code></td>
+<td>The <code>EmfModel</code> base was chosen to get EMF integration for free (archived <code>fhir-conformance-model</code> D2). With HAPI objects it brings nothing.</td>
+<td><code>conformance-on-hapi/proposal.md</code></td>
+</tr>
+<tr class="odd">
+<td>The stub <code>generateMissingSnapshots()</code></td>
+<td>It was an admitted stub. Replaced by sound snapshot generation over <code>ProfileUtilities</code>, run lazily on <code>sd.snapshot()</code>. The name survives only as a private method that implements the eager pass for <code>generateSnapshots=true</code>.</td>
+<td><code>conformance-on-hapi/proposal.md</code>, tasks 2.2</td>
+</tr>
+<tr class="even">
+<td>The "fall back to the differential" behaviour of the old snapshot design</td>
+<td>The archived design logged a warning and used the differential only when the base was missing (archived D7). That is a silent fallback. Now a missing base is an error naming it.</td>
+<td><code>conformance-on-hapi/tasks.md</code> 2.3; <code>ConformanceEngine.ensureSnapshot</code></td>
+</tr>
+<tr class="odd">
+<td>Types without a HAPI counterpart (<code>TypeRef</code>, <code>Binding</code>, <code>Constraint</code>, <code>SlicingDef</code>, <code>ConceptRef</code>, ...)</td>
+<td>Reached by navigation instead.</td>
+<td>D3</td>
+</tr>
+<tr class="even">
+<td>Derived reference lists (<code>ig.profiles</code>, <code>profile.elements</code>)</td>
+<td>The old lists were filled from the loaded package. There are no derived lists; use <code>allInstances()</code> or HAPI navigation.</td>
+<td>README migration table</td>
+</tr>
+<tr class="odd">
+<td><code>DefaultProfileValidationSupport</code> as the base specification source</td>
+<td>Needs jars that are not vendored (error <code>HAPI-1758</code> in the spike). The package cache is used. Vendoring the validation-resources jars is the alternative left open.</td>
+<td>D5, "Open Questions"</td>
+</tr>
+</tbody>
+</table>
+<p>Dropping does not mean the old behaviour is unavailable in spirit. The migration table in the README maps every old form to a new one, and <code>examples/conformance-reporting</code> is a complete example of a migrated script set.</p>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The base specification source for offline and CI use: the package cache (current behaviour) against vendoring <code>hapi-fhir-validation-resources-r4/r5</code> (<code>conformance-on-hapi/design.md</code>, Open Questions). The default was to use the cache; whether it will change is unverified.</li>
+<li>The optional EVL pre-pass (task 4.4) is deferred; whether it will be added is open.</li>
+<li>The logical-model principles (<code>logical-definition-fold-in</code>, <code>logical-model-instantiation</code>) are decisions in change proposals, not shipped behaviour. The statements about them here describe plans.</li>
+<li>The <code>createProfile</code> and <code>addElement</code> example is composed from the contributor Javadoc and tests rather than run as one script; treat the argument forms in <code>ConformanceAuthoringTest</code> as authoritative.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../philosophy/index.html">Philosophy overview</a></li>
+<li><a href="../views/scenario-view.html">Scenario view</a></li>
+<li><a href="../views/development-view.html">Development view</a></li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code></li>
+<li><code>openspec/changes/logical-definition-fold-in/design.md</code></li>
+<li><code>openspec/changes/logical-model-instantiation/design.md</code></li>
+<li><code>openspec/changes/fhir-views-on-library/proposal.md</code></li>
+</ul>
+<p class="generated">Generated from <code>docs/philosophy/design-principles.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

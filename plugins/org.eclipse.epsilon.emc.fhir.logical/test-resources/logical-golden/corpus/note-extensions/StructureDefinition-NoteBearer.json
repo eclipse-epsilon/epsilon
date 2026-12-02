@@ -1,0 +1,28 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "https://aehrc.csiro.au/fhir/logical-models/NoteBearer",
+  "name": "NoteBearer",
+  "title": "Logimomo note-* extensions",
+  "status": "active",
+  "kind": "logical",
+  "abstract": false,
+  "type": "https://aehrc.csiro.au/fhir/logical-models/NoteBearer",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [
+      {"id": "NoteBearer", "path": "NoteBearer", "short": "Note bearer", "min": 0, "max": "*",
+        "extension": [
+          {"url": "https://aehrc.csiro.au/fhir/StructureDefinition/note-purpose", "valueString": "Purpose text on the root"},
+          {"url": "https://aehrc.csiro.au/fhir/StructureDefinition/note-misuse", "valueString": "Misuse text on the root"},
+          {"url": "https://aehrc.csiro.au/fhir/StructureDefinition/note-considerations", "valueString": "Considerations text on the root"}
+        ]},
+      {"id": "NoteBearer.item", "path": "NoteBearer.item", "short": "Item", "min": 0, "max": "1", "type": [{"code": "string"}],
+        "extension": [
+          {"url": "https://aehrc.csiro.au/fhir/StructureDefinition/note-considerations", "valueString": "Considerations text on a child"},
+          {"url": "https://aehrc.csiro.au/fhir/StructureDefinition/note-misuse", "valueString": "Misuse text on a child"},
+          {"url": "https://aehrc.csiro.au/fhir/StructureDefinition/note-purpose", "valueString": "Purpose text on a child"}
+        ]}
+    ]
+  }
+}

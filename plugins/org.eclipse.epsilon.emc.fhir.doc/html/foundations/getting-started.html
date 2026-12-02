@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Getting started - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="getting-started">Getting started</h1>
+<p>Three short tutorials, one per model type: query a directory of Patient resources (<code>FHIR</code>), load an implementation guide, snapshot a profile and validate instances (<code>FHIRConformance</code>), and load, inspect and author a logical model (<code>FHIRLogicalModel</code>). Each is a numbered sequence you can run with a few small files. The tutorials assume the drivers are <a href="../foundations/installation.html">installed</a>; which driver to use for which job is in <a href="../philosophy/three-drivers.html">Three drivers</a>, and every property used here is in the <a href="../foundations/configuration-reference.html">Configuration reference</a>.</p>
+<h2 id="how-the-tutorials-were-checked">How the tutorials were checked</h2>
+<p>The EOL scripts and the model properties below were run on 2026-10-16 against the code of this branch, on a plain JVM: an <code>EolModule</code> with the model loaded through <code>load(StringProperties, ...)</code>, the entry point <code>&lt;epsilon.loadModel&gt;</code> also uses, and the operation contributors added by hand. The output blocks are what that run printed. They were <strong>not</strong> produced through the Eclipse workbench or an Ant run; the Ant build files are adapted from <code>ant/build.xml</code> and from <code>tests/org.eclipse.epsilon.emc.fhir.osgi/.../AntModelTypeTest.java</code> and were not run for this page. Where a result depends on the Epsilon build, the text says so. Timings are from the one machine used and are only orders of magnitude.</p>
+<h2 id="two-ways-to-run-a-script">Two ways to run a script</h2>
+<p>Pick one; the scripts are the same.</p>
+<p><strong>Eclipse.</strong> Create an <em>EOL Program</em> launch configuration, open <strong>Models</strong>, <strong>Add...</strong>, pick <em>FHIR</em>, <em>FHIR Conformance</em> or <em>FHIR Logical Model</em>, fill in the dialog (<a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>), give the model the name the script uses, and run. In an interactive launch the operation contributors are available without a preamble.</p>
+<p><strong>Ant (headless).</strong> Run a build file through Eclipse's Ant application, never through plain <code>ant</code> (<a href="../foundations/installation.html#headless-runtime-for-ant-and-ci">Installation</a>). The skeleton, with a <code>&lt;epsilon.loadModel&gt;</code> from the tutorial and the script in a file:</p>
+<pre class="xml"><code>&lt;project default=&quot;main&quot;&gt;
+  &lt;target name=&quot;main&quot;&gt;
+    &lt;epsilon.loadModel name=&quot;FHIR&quot; type=&quot;FHIR&quot;&gt;
+      &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/resources&quot;/&gt;
+    &lt;/epsilon.loadModel&gt;
+    &lt;epsilon.eol src=&quot;query.eol&quot;&gt;
+      &lt;model ref=&quot;FHIR&quot;/&gt;
+    &lt;/epsilon.eol&gt;
+    &lt;epsilon.disposeModels/&gt;
+  &lt;/target&gt;
+&lt;/project&gt;</code></pre>
+<p>(adapted from <code>ant/build.xml</code>.) The model <code>name</code> is what scripts use as the prefix in <code>FHIR!Patient</code>. With one model the prefix may be left out; with two models that share a type name, such as the <code>Patient</code> type that both <code>FHIR</code> and <code>FHIRConformance</code> know, EOL warns that the type is ambiguous, assumes the first, and you must write the prefix (Tutorial 2 does). In headless runs of Epsilon builds before <code>2.9.0.202610022019</code>, start a script that uses <code>snapshot()</code>, <code>resolve()</code>, <code>validate()</code> or the authoring operations with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> (<a href="../foundations/ant-and-headless.html#operation-contributors-in-headless-runs">Ant and headless use</a>).</p>
+<hr />
+<h2 id="tutorial-1-query-fhir-instances-fhir">Tutorial 1: query FHIR instances (<code>FHIR</code>)</h2>
+<p>Goal: load a directory of Patient and Observation resources and query it in EOL. About 5 minutes.</p>
+<p>The <code>FHIR</code> model type keeps live HAPI objects (<code>org.hl7.fhir.r4.model.Patient</code>, ...) read from <code>.json</code> and <code>.xml</code> files, or from a FHIR server.</p>
+<ol type="1">
+<li><p>Make a directory <code>resources/</code> and put four files in it. The repository has them in <code>bundles/org.eclipse.epsilon.emc.fhir.test/resources/</code>: <code>Patient-1.json</code> (id <code>example-1</code>, John Smith, male, born 1990-01-15), <code>Patient-2.json</code> (id <code>example-2</code>, Jane Doe, female, 1985-06-20), <code>Patient-3.xml</code> (id <code>example-3</code>, Alice Brown, female, 2000-03-10) and <code>Observation-1.json</code> (heart rate, subject <code>Patient/example-1</code>). The <code>logical-models/</code> subdirectory of that folder is not read: the directory is scanned non-recursively.</p></li>
+<li><p>Configure the model. Properties (<code>FhirModel</code>): <code>fhirVersion</code> <code>R4</code> (default) or <code>R5</code>, <code>sourceType</code> <code>file</code> (default) or <code>server</code>, <code>directory</code>. In Ant:</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;FHIR&quot; type=&quot;FHIR&quot;&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;sourceType&quot; value=&quot;file&quot;/&gt;
+    &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/resources&quot;/&gt;
+    &lt;parameter name=&quot;storeOnDisposal&quot; value=&quot;false&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p>(from <code>AntModelTypeTest#coreFhirModelTypeResolvesAndLoads</code>, with <code>readOnLoad</code> as in <code>ant/build.xml</code>.) <code>storeOnDisposal=false</code> keeps the run from writing files back.</p></li>
+<li><p>Write <code>query.eol</code>:</p>
+<pre><code>var patients = Patient.allInstances().sortBy(p | p.getIdElement().getIdPart());
+(&quot;Found &quot; + patients.size() + &quot; patients&quot;).println();
+for (p in patients) {
+  var n = p.getName().first();
+  (p.getIdElement().getIdPart() + &quot;: &quot; + n.getGivenAsSingleString() + &quot; &quot; + n.getFamily()
+     + &quot;, &quot; + p.getGender().toCode() + &quot;, born &quot; + p.getBirthDateElement().getValueAsString()).println();
+}
+(&quot;Observations: &quot; + Observation.allInstances().size()).println();
+patients.select(p | p.getGender().toCode() = &#39;female&#39;).collect(p | p.getIdElement().getIdPart()).println();</code></pre>
+<p>(adapted from <code>README.md</code> and <code>ant/build.xml</code>; run as shown.)</p></li>
+<li><p>Run it. Expected output:</p>
+<pre><code>Found 3 patients
+example-1: John Smith, male, born 1990-01-15
+example-2: Jane Doe, female, born 1985-06-20
+example-3: Alice Brown, female, born 2000-03-10
+Observations: 1
+Sequence {&quot;example-2&quot;, &quot;example-3&quot;}</code></pre>
+<p>The counts match <code>FhirModelTest#testGetAllOfTypePatient</code> (3) and <code>testGetAllOfTypeObservation</code> (1). Without <code>sortBy</code> the order of patients follows the directory listing and is not fixed.</p></li>
+<li><p>Know how properties behave. The scripts above use HAPI getters on purpose. Property syntax works too (<code>p.name</code>, <code>p.gender</code>), but it returns different things from what you might expect, measured on the same data:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Expression</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>p.name</code> (any repeating property)</td>
+<td>always a collection of <code>HumanName</code>: one element for a patient with one name, several for several, <strong>empty</strong> for none. <code>p.name.first()</code>, <code>p.name.size()</code> and <code>p.name.isEmpty()</code> work for every count, and <code>p.name.add(n)</code> adds to the resource.</td>
+</tr>
+<tr class="even">
+<td><code>p.gender</code>, <code>p.birthDate</code></td>
+<td>the HAPI wrapper: <code>Enumeration[male]</code>, <code>DateType[1990-01-15]</code>. Use <code>p.getGender().toCode()</code> and <code>p.getBirthDateElement().getValueAsString()</code> for plain values.</td>
+</tr>
+<tr class="odd">
+<td><code>p.id</code></td>
+<td><code>Patient/example-1</code>, the full id; <code>p.getIdElement().getIdPart()</code> is <code>example-1</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The rule is in <code>FhirPropertyGetter</code>: a property whose HAPI accessor is a <code>List</code> (maximum cardinality above 1 in the resource definition) is always returned as that live list, empty when absent. Single-valued properties are the element itself, or <code>null</code> when absent (<code>p.gender.isDefined()</code>). So a constraint such as <code>self.name.size() &gt; 0</code>, as in <code>ant/validate-fhir.evl</code> and the README, fires for a patient with no name (<code>FhirMultiValuedPropertyTest</code>). Releases before this change returned <code>null</code> for an absent repeating property (and EOL's <code>size()</code> of <code>null</code> is 1, so that constraint never fired) and the bare element when there was exactly one value; <code>self.getName().size() &gt; 0</code> works in both.</p></li>
+<li><p>Next steps: validate with EVL (<code>ant/validate-fhir.evl</code>, a four-constraint example; its <code>HasName</code> constraint now fires for a patient without a name), create resources (<code>createInstance("Patient")</code> adds a new resource to the model, <code>FhirModelTest#testCreateInstance</code>; EOL's <code>new</code> calls it, not run here), and write back with <code>store()</code> or <code>store(location)</code> (both return <code>false</code> on failure instead of throwing). Reading from a server: set <code>sourceType=server</code>, <code>serverUrl</code> and optionally <code>resourceTypes</code> (the example in <code>README.md</code>). If <code>directory</code> does not exist, or neither a directory nor a server is given, the model loads empty without an error; a file that cannot be parsed is skipped with a message <code>Skipping invalid FHIR file: &lt;name&gt; (&lt;message&gt;)</code> on stderr.</p></li>
+</ol>
+<hr />
+<h2 id="tutorial-2-conformance-artefacts-fhirconformance">Tutorial 2: conformance artefacts (<code>FHIRConformance</code>)</h2>
+<p>Goal: snapshot a small profile and validate instances against it, then do the same with a real implementation guide, AU Core, and list its profiles. About 15 minutes; the second half needs the <a href="../foundations/installation.html#the-fhir-package-cache">package cache</a>.</p>
+<p>The <code>FHIRConformance</code> model type holds StructureDefinitions, ValueSets and the other conformance resources as live HAPI objects, indexed by canonical URL. Snapshots, expansion and validation are computed when first asked for (<a href="../views/process-view.html">process view</a>).</p>
+<h3 id="part-a-a-profile-you-write">Part A: a profile you write</h3>
+<p>Needs <code>hl7.fhir.r4.core#4.0.1</code> in the package cache (<code>useBaseSpec</code> is on by default): run <code>ci/populate-fhir-package-cache.sh</code> once.</p>
+<ol type="1">
+<li><p>Make a directory <code>ig/</code> with one file, <code>StructureDefinition-NamedPatient.json</code>, a differential-only profile that requires <code>Patient.name</code>:</p>
+<pre class="json"><code>{
+  &quot;resourceType&quot;: &quot;StructureDefinition&quot;,
+  &quot;url&quot;: &quot;http://example.org/StructureDefinition/NamedPatient&quot;,
+  &quot;name&quot;: &quot;NamedPatient&quot;,
+  &quot;status&quot;: &quot;active&quot;,
+  &quot;kind&quot;: &quot;resource&quot;,
+  &quot;abstract&quot;: false,
+  &quot;type&quot;: &quot;Patient&quot;,
+  &quot;baseDefinition&quot;: &quot;http://hl7.org/fhir/StructureDefinition/Patient&quot;,
+  &quot;derivation&quot;: &quot;constraint&quot;,
+  &quot;differential&quot;: {
+    &quot;element&quot;: [
+      { &quot;id&quot;: &quot;Patient&quot;, &quot;path&quot;: &quot;Patient&quot; },
+      { &quot;id&quot;: &quot;Patient.name&quot;, &quot;path&quot;: &quot;Patient.name&quot;, &quot;min&quot;: 1, &quot;mustSupport&quot;: true }
+    ]
+  }
+}</code></pre>
+<p>(written for this page, in the shape of <code>bundles/org.eclipse.epsilon.emc.fhir.conformance/resources/conformance/StructureDefinition-TestPatient.json</code>, which carries a snapshot; this one does not, so the snapshot has to be generated.)</p></li>
+<li><p>Make a second directory <code>patients/</code> for the instances: <code>Patient-1.json</code> and <code>Patient-2.json</code> from Tutorial 1 (ids <code>example-1</code>, <code>example-2</code>) and a <code>Patient-3.json</code> with <code>{"resourceType":"Patient","id":"no-name","gender":"male"}</code>.</p></li>
+<li><p>Load both models. Properties: <code>conformanceDirectory</code>, <code>fhirVersion</code> (default <code>R4</code>), and for the instances <code>directory</code>.</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;IG&quot; type=&quot;FHIRConformance&quot;&gt;
+    &lt;parameter name=&quot;conformanceDirectory&quot; value=&quot;${basedir}/ig&quot;/&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+&lt;/epsilon.loadModel&gt;
+&lt;epsilon.loadModel name=&quot;FHIR&quot; type=&quot;FHIR&quot;&gt;
+    &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/patients&quot;/&gt;
+    &lt;parameter name=&quot;storeOnDisposal&quot; value=&quot;false&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p>(adapted from <code>AntModelTypeTest</code>.) Use <code>&lt;model ref="IG"/&gt;</code> and <code>&lt;model ref="FHIR"/&gt;</code> in the EOL task.</p></li>
+<li><p>Snapshot. Script:</p>
+<pre><code>var sd = IG!StructureDefinition.all.selectOne(s | s.getName() = &#39;NamedPatient&#39;);
+sd.hasSnapshot().println();
+sd.snapshot();
+sd.hasSnapshot().println();
+sd.snapshot.element.size().println();
+sd.snapshot.element.select(e | e.getMustSupport()).collect(e | e.getPath()).println();</code></pre>
+<p>Output:</p>
+<pre><code>false
+true
+45
+Sequence {&quot;Patient.name&quot;}</code></pre>
+<p><code>snapshot()</code> generated the snapshot from the base specification and stored it on the definition. Without <code>useBaseSpec</code> and without the base loaded in the model it fails with <code>Cannot generate a snapshot for &lt;label&gt;: base definition &lt;url&gt; is not loaded (useBaseSpec=false, so the base specification is not available)</code>. Details: <a href="../foundations/conformance-operations.html">Conformance operations</a>.</p></li>
+<li><p>Validate the instances. Add to the script:</p>
+<pre><code>for (p in FHIR!Patient.all.sortBy(p | p.getIdElement().getIdPart())) {
+  var errors = p.validate(sd.getUrl()).select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;);
+  (p.getIdElement().getIdPart() + &quot;: &quot; + errors.size() + &quot; error(s)&quot;).println();
+  for (e in errors) { (&quot;  &quot; + e.getMessage()).println(); }
+}</code></pre>
+<p>Output:</p>
+<pre><code>example-1: 0 error(s)
+example-2: 0 error(s)
+no-name: 1 error(s)
+  Patient.name: minimum required = 1, but only found 0 (from http://example.org/StructureDefinition/NamedPatient)</code></pre>
+<p>Both prefixes are needed here: <code>Patient</code> and <code>StructureDefinition</code> exist as types in both models. <code>validate()</code> returns warnings and information as well (for example <code>dom-6</code>, "A resource should have narrative", for each of these patients), so the check is "no errors", as in the README. <code>p.validate(url)</code> works on instances from the <code>FHIR</code> model because it validates any HAPI resource of the conformance model's FHIR version; it is covered by <code>ConformanceValidationTest</code> and <code>AntModelTypeTest#validateAndEvaluateRunInAnEolTask</code>. FHIRPath works the same way: <code>p.evaluate('name.family')</code>. A <code>validate('url')</code> for a profile that is not loaded reports an error and does not pass.</p></li>
+</ol>
+<h3 id="part-b-an-implementation-guide">Part B: an implementation guide</h3>
+<p>Needs <code>hl7.fhir.au.core#2.0.0</code> and its direct dependencies in the cache, which <code>ci/populate-fhir-package-cache.sh</code> provides. The example project is <code>examples/conformance-reporting</code>.</p>
+<ol type="1">
+<li><p>Load the package with its dependencies:</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;IG&quot; type=&quot;FHIRConformance&quot;&gt;
+    &lt;parameter name=&quot;packageId&quot; value=&quot;hl7.fhir.au.core&quot;/&gt;
+    &lt;parameter name=&quot;packageVersion&quot; value=&quot;2.0.0&quot;/&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;resolveDependencies&quot; value=&quot;true&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p>(from <code>examples/conformance-reporting/build.xml</code>.) With <code>resolveDependencies=false</code> (the default) only the package itself is loaded: 26 StructureDefinitions and no value sets or code systems. <code>FhirConformanceCharacterisationTest</code> records these (and 1817 elements, 335 must-support elements, 331 elements with a value-set binding); running this page's load reproduced the three counts 26, 0, 0. With it, the direct dependencies are loaded as well, but not their own dependencies in turn (1448 StructureDefinitions, 3907 value sets, 2020 code systems in the same test).</p></li>
+<li><p>List profiles, resolve a base, take a snapshot. Script, with the models from Part A also loaded (so the prefixes are needed; with <code>IG</code> alone they are optional):</p>
+<pre><code>var pat = IG!Profile.all.selectOne(p | p.getName() = &#39;AUCorePatient&#39;);
+(&quot;Profiles: &quot; + IG!Profile.all.size()).println();
+(pat.getName() + &quot; is based on &quot; + pat.baseDefinition.resolve().getName()).println();
+(&quot;Snapshot elements: &quot; + pat.snapshot.element.size()).println();</code></pre>
+<p>Output with <code>resolveDependencies=true</code>:</p>
+<pre><code>Profiles: 1234
+AUCorePatient is based on AUBasePatient
+Snapshot elements: 86</code></pre>
+<p><code>Profile</code> is the alias for StructureDefinitions with <code>derivation = constraint</code>, so 1234 here against the 1448 StructureDefinitions that <code>StructureDefinition.all</code> returns (with dependencies). Without dependencies the base is not loaded and <code>resolve()</code> returns <code>null</code>, so the <code>getName()</code> call above would fail; test for <code>null</code> first, as <code>examples/conformance-reporting/mustsupport-analysis.eol</code> does. The profile already ships a snapshot (<code>hasSnapshot()</code> is <code>true</code>), so <code>pat.snapshot</code> is the shipped one; call <code>snapshot()</code> only for profiles without one.</p></li>
+<li><p>Validate against a real profile. With the <code>FHIR</code> model of Part A and <code>pat.getUrl()</code> in place of <code>sd.getUrl()</code>, the output on the <code>patients/</code> directory was:</p>
+<pre><code>example-1: 2 error(s)
+  Patient.identifier: minimum required = 1, but only found 0 (from http://hl7.org.au/fhir/core/StructureDefinition/au-core-patient|2.0.0)
+  Constraint failed: au-core-pat-01: &#39;At least one patient identifier shall be valid, or if not available, the Data Absent Reason extension shall be present&#39;
+example-2: 2 error(s)
+  ... (the same two)
+no-name: 5 error(s)
+  ... (identifier, name, birthDate minimums, au-core-pat-01, au-core-pat-02)</code></pre>
+<p>Validating builds the whole validation-support chain, including the loaded dependencies. On the machine used, the complete Part B script took about 13 seconds and the Part A script about 6 seconds, most of it in the first call that needs the chain. Later calls on the same model reuse the chain; <a href="../foundations/validation-and-terminology.html#10-performance-characteristics">Validation and terminology</a> explains what is cached.</p></li>
+<li><p>Run the full example. <code>examples/conformance-reporting</code> generates a profile summary, a binding matrix and a must-support listing with EGL and EOL. Provision a runtime (<a href="../foundations/installation.html#headless-runtime-for-ant-and-ci">Installation</a>) and run its <code>build.xml</code> through the antRunner; the README's <code>ant -f build.xml</code> does not work. The README's migration table maps the scripts from the old Ecore model; the example is the worked migration. No expected output for the example is recorded in the repository (the example has no <code>expected-output</code>; it was not run for this page).</p></li>
+</ol>
+<hr />
+<h2 id="tutorial-3-a-logical-model-fhirlogicalmodel">Tutorial 3: a logical model (<code>FHIRLogicalModel</code>)</h2>
+<p>Goal: load a logical model, inspect its element tree, author a second model, and write both back as StructureDefinition JSON and FSH. About 10 minutes. The objects are HAPI objects: a logical model is a <code>StructureDefinition</code> with <code>kind=logical</code> and its elements are <code>ElementDefinition</code>s, so scripts read them with HAPI getters (<a href="../foundations/logical-driver.html">Logical driver</a>, and <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a> if you know the old Ecore types).</p>
+<ol type="1">
+<li><p>Copy <code>bundles/org.eclipse.epsilon.emc.fhir.logical/resources/logical-models/BloodPressure.json</code> (a StructureDefinition with <code>kind</code> <code>logical</code>) into a directory <code>lm/</code>.</p></li>
+<li><p>Load it. Properties: <code>logicalModelDirectory</code>, <code>fhirVersion</code> (default <code>R4</code>), <code>readOnLoad</code> (default <code>true</code>), and optionally <code>packageId</code> with <code>packageVersion</code> to load the logical models of a package from the FHIR package cache as well.</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;LM&quot; type=&quot;FHIRLogicalModel&quot;&gt;
+    &lt;parameter name=&quot;logicalModelDirectory&quot; value=&quot;${basedir}/lm&quot;/&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;readOnLoad&quot; value=&quot;true&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p>(from <code>AntModelTypeTest#logicalModelTypeResolvesAndLoads</code>.) Loading is lenient: a missing directory gives an empty model, a file that is not a StructureDefinition with <code>kind=logical</code> is skipped without any message, and a file that cannot be read or parsed is skipped with a warning in the log. If the model is unexpectedly empty, check the directory and the <code>kind</code>.</p></li>
+<li><p>Inspect and author. Script:</p>
+<pre><code>for (lm in LM!LogicalModel.all) {
+  (lm.getName() + &quot; &lt;&quot; + lm.getUrl() + &quot;&gt; status=&quot; + lm.getStatus().toCode()).println();
+  for (e in LM!ElementNode.all.sortBy(e | e.getPath())) {
+    (&quot;  &quot; + e.getPath() + &quot; [&quot; + e.getMin() + &quot;..&quot; + e.getMax() + &quot;] &quot; + e.getType().collect(t | t.getCode()).concat(&quot;|&quot;)).println();
+  }
+}
+var m = new LM!LogicalModel;
+m.url = &quot;http://example.org/StructureDefinition/HeartRate&quot;;
+m.name = &quot;HeartRate&quot;;
+m.title = &quot;Heart Rate Logical Model&quot;;
+m.status = &quot;draft&quot;;
+m.declareMappingIdentity(&quot;fhir&quot;, &quot;http://hl7.org/fhir&quot;, &quot;FHIR Resource Mapping&quot;);
+var root = m.addRoot(&quot;HeartRate&quot;, 0, &quot;*&quot;);
+var rate = root.addChild(&quot;rate&quot;, &quot;Quantity&quot;, 1, &quot;1&quot;);
+rate.addMapping(&quot;fhir&quot;, &quot;Observation.valueQuantity&quot;);
+var pos = root.addChild(&quot;position&quot;, &quot;CodeableConcept&quot;, 0, &quot;1&quot;);
+pos.bindTo(&quot;http://example.org/ValueSet/body-position&quot;, &quot;extensible&quot;);
+LM!LogicalModel.all.size().println();
+LM!ElementNode.all.select(e | e.getPath().startsWith(&quot;HeartRate&quot;)).collect(e | e.getPath()).println();</code></pre>
+<p>(the authoring part adapted from <code>examples/logical-model-from-csv/ddl-to-logical-model.etl</code> and the Javadoc of <code>LogicalModelAuthoring</code>; the primitives are read through HAPI getters because property syntax such as <code>lm.name</code> gives a HAPI primitive.) Output, from a run on 2026-10-16:</p>
+<pre><code>BloodPressure &lt;http://example.org/StructureDefinition/BloodPressure&gt; status=active
+  BloodPressure [0..*]
+  BloodPressure.device [0..1] BackboneElement
+  BloodPressure.device.serial [0..1] string
+  BloodPressure.device.type [1..1] string
+  BloodPressure.diastolic [1..1] Quantity
+  BloodPressure.position [0..1] CodeableConcept
+  BloodPressure.systolic [1..1] Quantity
+2
+Sequence {&quot;HeartRate&quot;, &quot;HeartRate.rate&quot;, &quot;HeartRate.position&quot;}</code></pre>
+<p>The operations <code>addChild(name, typeCode, min, max)</code>, <code>addBackbone(name, min, max)</code>, <code>bindTo(valueSetUri, strength)</code>, <code>addMapping(identity, map)</code> and <code>declareMappingIdentity(identity, uri, name)</code> come from <code>LogicalModelAuthoring</code> (<code>bindTo</code> and <code>addMapping</code> from the shared <code>ConformanceAuthoring</code>); <code>addRoot(name, min, max)</code> creates the root element. <code>addChild</code> sets the child's path to <code>parent.path + "." + name</code>. Calling an operation on the wrong kind of target is an <code>IllegalArgumentException</code> that names the target. Whether the operations are available in an Ant run depends on the Epsilon build, as in the note at the top.</p></li>
+<li><p>Write the models. In Ant: <code>&lt;epsilon.storeModel model="LM" target="out/"/&gt;</code>, as <code>examples/logical-model-from-csv/build.xml</code> does for its targets. In Java, <code>store(location)</code> and <code>storeFsh(directory)</code> both return <code>true</code> when every file was written, and <code>false</code> (with the failure in the log) otherwise. Running both on the model above produced four files:</p>
+<pre><code>BloodPressure.fsh
+HeartRate.fsh
+StructureDefinition-BloodPressure.json
+StructureDefinition-HeartRate.json</code></pre>
+<p><code>HeartRate.fsh</code>:</p>
+<pre><code>Logical: HeartRate
+Id: heartRate
+Title: &quot;Heart Rate Logical Model&quot;
+
+* rate 1..1 Quantity
+* position 0..1 CodeableConcept
+* position from http://example.org/ValueSet/body-position (extensible)
+
+Mapping: HeartRateToFhir
+Source: HeartRate
+Target: &quot;http://hl7.org/fhir&quot;
+Id: fhir-mapping
+Title: &quot;FHIR Resource Mapping&quot;
+
+* rate -&gt; &quot;Observation.valueQuantity&quot;</code></pre>
+<p>JSON is written as the configured <code>fhirVersion</code> (R4 here; <code>FhirLogicalModelDriverTest#testStoreProducesGenuineR4Json</code>). The model can be read back (<code>testRoundTrip</code>). FSH is also available from a plain JVM with <code>FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code> (<a href="../foundations/ant-and-headless.html#fshexportcli">Ant and headless use</a>). The <code>storeFsh(directory)</code> operation on a logical model in a script is subject to the same contributor-discovery rule as the other operations.</p></li>
+<li><p>Go further: <code>examples/logical-model-from-csv</code> transforms a CSV data dictionary and a DDL-style schema into logical models with ETL and validates them with <code>validate-logical-model.evl</code>. Its <code>README.md</code> explains the one-time setup (<code>./setup-epsilon.sh</code>, then <code>./run.sh main</code>). No expected output is recorded for it in the repository; when the driver moved to HAPI its ETL, EGL and EVL scripts were run on a plain JVM and compared with the Ecore versions (task 7.4 of <code>openspec/changes/logical-definition-fold-in/tasks.md</code>).</p></li>
+</ol>
+<hr />
+<h2 id="common-problems">Common problems</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom</th>
+<th>Likely cause</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Method 'snapshot' not found for: StructureDefinition[...]</code> (or <code>resolve</code>, <code>validate</code>, <code>expand</code>)</td>
+<td>The operation contributors are not registered: a headless task on an Epsilon build before <code>2.9.0.202610022019</code> without the preamble. Observed in a plain JVM run where the conformance contributors had not been added.</td>
+</tr>
+<tr class="even">
+<td><code>The type 'X' is ambiguous and could refer to any of the following: 'IG!X' 'FHIR!X'</code> (a warning)</td>
+<td>Two models know the type. Write <code>IG!X</code> or <code>FHIR!X</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>useBaseSpec=true needs the FHIR core package ...</code></td>
+<td><code>hl7.fhir.r4.core#4.0.1</code> is not in <code>~/.fhir/packages</code>. Run <code>ci/populate-fhir-package-cache.sh</code>, or set <code>useBaseSpec=false</code>.</td>
+</tr>
+<tr class="even">
+<td><code>epsilon.loadModel</code> fails with a <code>CoreException</code> for the type</td>
+<td>The <code>dt</code> bundle is missing from the headless runtime (<a href="../foundations/ant-and-headless.html#unknown-or-unresolvable-types">Ant and headless use</a>).</td>
+</tr>
+<tr class="odd">
+<td>A logical model loads empty</td>
+<td>Missing directory or wrong <code>kind</code>; the driver reports neither (an unparsable file is reported as a warning in the log).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The Ant build files in this page were not run end to end. The EOL scripts and model properties were run on a plain JVM; the operation contributors were registered by hand there, so the headless discovery paths (extension point on <code>2.9.0.202610022019</code> and later, or the shim) are documented from the specs and tests (<code>AntContributorDiscoveryTest</code>, <code>OperationContributorInstallTest</code>), not re-verified here.</li>
+<li>Output of <code>examples/conformance-reporting</code>, <code>examples/logical-model-from-csv</code>, <code>examples/au-core-patient-generation</code> and <code>examples/servicerequest-protocol-testing</code> was not produced. Only the last two keep an <code>expected-output</code> directory in the repository.</li>
+<li>Performance figures are single measurements on one machine.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/installation.html">Installation</a></li>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a> and <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a></li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless use</a></li>
+<li><a href="../foundations/conformance-operations.html">Conformance operations</a> and <a href="../foundations/validation-and-terminology.html">Validation and terminology</a></li>
+<li><a href="../philosophy/three-drivers.html">Three drivers</a>, <a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a></li>
+<li><code>examples/</code>, <code>ant/</code>, <code>README.md</code> (Quick Start, migration table)</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/getting-started.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

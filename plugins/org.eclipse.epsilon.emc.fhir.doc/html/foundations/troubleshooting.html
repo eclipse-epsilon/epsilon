@@ -1,0 +1,1031 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Troubleshooting: errors and symptoms - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="troubleshooting-errors-and-symptoms">Troubleshooting: errors and symptoms</h1>
+<p>This page is a catalogue. Part A lists every error message the drivers raise, grouped by phase and driver, with the class that raises it, what it means, the usual cause and the fix. Part B lists symptoms that come without any exception (an empty <code>allInstances()</code>, a stale snapshot, a file that was skipped, a <code>store()</code> that returned <code>true</code> although a file was not written). Part C says how to get more information. Every message and behaviour below was read from the code in <code>bundles/</code>; where a test pins it, the test is named. The reasons for the design are in the <a href="../philosophy/index.html">philosophy pages</a>; the run-time picture is in the <a href="../views/process-view.html">process view</a>.</p>
+<p>Contents: <a href="#how-messages-reach-a-script">How messages reach a script</a>, <a href="#a1-configuration-phase">A1 Configuration</a>, <a href="#a2-load-phase">A2 Load</a>, <a href="#a3-types-and-property-access">A3 Types and properties</a>, <a href="#a4-snapshot-and-terminology">A4 Snapshot and terminology</a>, <a href="#a5-validation-and-fhirpath">A5 Validation and FHIRPath</a>, <a href="#a6-authoring">A6 Authoring</a>, <a href="#a7-store">A7 Store</a>, <a href="#a8-headless-and-osgi">A8 Headless and OSGi</a>, <a href="#part-b-symptoms-without-an-exception">B Symptoms without an exception</a>, <a href="#part-c-how-to-get-diagnostics">C Diagnostics</a>, <a href="#messages-i-could-not-locate">Messages not located</a>.</p>
+<h2 id="how-messages-reach-a-script">How messages reach a script</h2>
+<p>Three kinds of exception occur, and the wrapping decides what you see.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Kind</th>
+<th>Raised as</th>
+<th>What a script sees</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Model load failures</td>
+<td><code>EolModelLoadingException</code> wrapping the real exception</td>
+<td>Text <code>Error whilst loading model &lt;model name&gt;: &lt;inner message&gt;</code> (<code>getReason()</code> of Epsilon's <code>EolModelLoadingException</code>). The tests join <code>getMessage()</code> and <code>getReason()</code> (<code>FhirConformanceLoadErrorTest.messageOf</code>).</td>
+</tr>
+<tr class="even">
+<td>Operation failures in the conformance and logical bundles</td>
+<td>Unchecked <code>ConformanceEngineException</code>, <code>NotExpandableException</code>, <code>IllegalArgumentException</code>, <code>IllegalStateException</code>, <code>RuntimeException</code></td>
+<td>An <code>EolRuntimeException</code> whose message is the original message (<code>ConformanceValidationTest.invalidFhirPathIsAnEolError</code> checks <code>FHIRPath 'name.('</code> in it). For some paths the original is only in the cause chain; <code>ConformanceAuthoringTest</code> walks the chain with its <code>messages(e)</code> helper.</td>
+</tr>
+<tr class="odd">
+<td>Type and enumeration lookups</td>
+<td>Epsilon's own <code>EolModelElementTypeNotFoundException</code>, <code>EolNotInstantiableModelElementTypeException</code>, <code>EolEnumerationValueNotFoundException</code></td>
+<td>Epsilon's texts, quoted in A3. They are defined in Epsilon, not here.</td>
+</tr>
+</tbody>
+</table>
+<p>Two things to know before reading the tables:</p>
+<ol type="1">
+<li><strong>An empty message is possible.</strong> <code>FhirPropertyGetter</code> and <code>FhirPropertySetter</code> raise <code>new EolRuntimeException("Cannot resolve property '&lt;p&gt;'", cause)</code>. In the Epsilon builds checked here, that two-argument constructor does not set Epsilon's <code>reason</code> field, and <code>getMessage()</code> is computed from <code>reason</code>. I ran <code>new EolRuntimeException("x", new RuntimeException("inner")).getMessage()</code> against both <code>org.eclipse.epsilon.eol.engine-2.9.0-SNAPSHOT.jar</code> and <code>2.9.0.202605151314</code> in the local Maven repository: it returned an empty string, while <code>getCause()</code> returned the inner exception. If a property error shows no text, read the cause.</li>
+<li><strong>Epsilon's message texts quoted here come from the Epsilon 2.9.0-SNAPSHOT sources</strong> in the local Maven repository. A different Epsilon build may word them differently.</li>
+</ol>
+<h2 id="part-a-errors-by-phase">Part A. Errors by phase</h2>
+<p>In the tables, <code>&lt;...&gt;</code> marks a value the code inserts. A message in quotation marks is the exact text.</p>
+<h3 id="a1-configuration-phase">A1. Configuration phase</h3>
+<p>Configuration is read in <code>FhirModel.load(StringProperties, IRelativePathResolver)</code>, <code>FhirConformanceModel.load(...)</code> and <code>FhirLogicalModelDriver.load(...)</code>. The property keys and defaults are in the <span class="repo">README</span> (<code>README.md</code>); this table is only about what goes wrong. Most configuration mistakes do not raise anything (see <a href="#b1-configuration-is-lenient">B1</a>); the one that does is:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Thrown by</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Unsupported fhirVersion '&lt;v&gt;': expected R4 or R5</code> (reaches the script as an <code>EolModelLoadingException</code>)</td>
+<td><code>FhirConformanceModel.createContext</code></td>
+<td><code>fhirVersion</code> is neither <code>R4</code> nor <code>R5</code> (case-insensitive). Only the conformance driver rejects it.</td>
+<td>Use <code>R4</code> or <code>R5</code>. The core and logical drivers do not reject it and use R4 for any other value; see <a href="#b1-configuration-is-lenient">B1</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>The Eclipse configuration dialogs check the same properties before OK is enabled. They report these problems; the first one is shown in the title area, errors block OK, warnings do not (<code>DialogSupport</code>, <code>Problem</code>). The <code>Enforced</code> column says whether the driver itself fails the load (<code>Problem.enforcedByDriver</code>). Pictures of the dialogs are in the <a href="../dialog-fhir.html">dialog pages of the documentation bundle</a>.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Dialog</th>
+<th>Severity</th>
+<th>Message</th>
+<th>Enforced</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>FHIR</td>
+<td>warning</td>
+<td><code>FHIR version '&lt;v&gt;' is not R4 or R5; the driver uses R4</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIR</td>
+<td>error</td>
+<td><code>The server URL is required when the source type is server</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIR</td>
+<td>error</td>
+<td><code>The server URL must be an http or https URL</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIR</td>
+<td>warning</td>
+<td><code>Resource type '&lt;t&gt;' is empty or has surrounding spaces; the driver does not trim, so the server is asked for it literally</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIR</td>
+<td>warning</td>
+<td><code>Source type '&lt;s&gt;' is neither file nor server; the driver reads the directory</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIR</td>
+<td>error</td>
+<td><code>The directory is required when the source type is file</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIRConformance</td>
+<td>error</td>
+<td><code>Unsupported FHIR version '&lt;v&gt;': expected R4 or R5</code></td>
+<td>yes</td>
+</tr>
+<tr class="even">
+<td>FHIRConformance</td>
+<td>error</td>
+<td><code>At least one source is required: a directory, a package file, a package id or a list of package ids</code></td>
+<td>no (the driver loads an empty model)</td>
+</tr>
+<tr class="odd">
+<td>FHIRConformance</td>
+<td>error</td>
+<td><code>The terminology server must be an http or https URL</code></td>
+<td>no (fails when the server is first used)</td>
+</tr>
+<tr class="even">
+<td>FHIRConformance</td>
+<td>warning</td>
+<td><code>The package version is ignored without a package id</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIRConformance</td>
+<td>warning</td>
+<td><code>Snapshots are generated without the base specification: the load fails for a profile whose base is not among the loaded resources</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIRLogicalModel</td>
+<td>warning</td>
+<td><code>FHIR version '&lt;v&gt;' is not R4 or R5; the driver uses R4</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIRLogicalModel</td>
+<td>error</td>
+<td><code>A logical model directory or a package id is required when the model is read on load</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIRLogicalModel</td>
+<td>warning</td>
+<td><code>The package version is ignored without a package id</code></td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>Tests: <code>FhirModelSettingsTest</code>, <code>ConformanceModelSettingsTest</code>, <code>LogicalModelSettingsTest</code> in the <code>dt</code> bundle.</p>
+<h3 id="a2-load-phase">A2. Load phase</h3>
+<h4 id="fhir-fhirmodel-fhirfilesource-fhirserversource">FHIR (<code>FhirModel</code>, <code>FhirFileSource</code>, <code>FhirServerSource</code>)</h4>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Thrown by</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Error whilst loading model &lt;name&gt;: &lt;inner&gt;</code></td>
+<td><code>FhirModel.load()</code> (wraps any exception from <code>source.loadResources()</code>)</td>
+<td>In practice rare: both sources catch their per-file and per-type failures (see B2, B3). Anything thrown outside those handlers can still escape, for example while creating the REST client for <code>serverUrl</code>.</td>
+<td>Read <code>&lt;inner&gt;</code>; check <code>serverUrl</code>.</td>
+</tr>
+<tr class="even">
+<td><code>Skipping invalid FHIR file: &lt;file name&gt; (&lt;message&gt;)</code></td>
+<td><code>FhirFileSource.loadResources</code>, written to <strong>stderr</strong>, not thrown</td>
+<td>A <code>.json</code> or <code>.xml</code> file did not parse as a FHIR resource of the configured version. The file is left out and loading continues.</td>
+<td>Fix or remove the file; check <code>fhirVersion</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>Failed to load &lt;type&gt; from server: &lt;message&gt;</code></td>
+<td><code>FhirServerSource.loadResources</code>, written to <strong>stderr</strong>, not thrown</td>
+<td>The search for that resource type failed (server down, HTTP error, type unknown to the server, a type name with a leading space). The type contributes nothing and loading continues.</td>
+<td>Check the URL and the type names; see B2.</td>
+</tr>
+<tr class="even">
+<td><code>Cannot resolve Bundle class for FHIR version</code></td>
+<td><code>FhirServerSource.getBundleClass</code> (<code>RuntimeException</code>)</td>
+<td>Called inside the per-type <code>try</code> of <code>loadResources</code>, so it surfaces only as the stderr line above.</td>
+<td>Not expected for R4 or R5.</td>
+</tr>
+</tbody>
+</table>
+<h4 id="fhirconformance-conformanceloader-fhirconformancemodel">FHIRConformance (<code>ConformanceLoader</code>, <code>FhirConformanceModel</code>)</h4>
+<p>Every message in this table is wrapped as <code>Error whilst loading model &lt;name&gt;: &lt;message&gt;</code> (the loader's <code>failure()</code> method). The loader fails on the first problem; it never skips a conformance resource that it cannot read (<code>ConformanceLoader</code> class comment).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Conformance directory does not exist or is not a directory: &lt;path&gt;</code></td>
+<td><code>conformanceDirectory</code> is wrong or relative to a different base directory.</td>
+<td>Use an absolute path, or one that resolves against the project.</td>
+<td><code>FhirConformanceLoadErrorTest.missingDirectoryThrows</code></td>
+</tr>
+<tr class="even">
+<td><code>Cannot list conformance directory: &lt;path&gt;</code></td>
+<td>The directory exists but <code>listFiles</code> returned nothing usable (permissions).</td>
+<td>Check permissions.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot read &lt;file&gt;: &lt;io message&gt;</code></td>
+<td>I/O error reading a <code>.json</code> or <code>.xml</code> file.</td>
+<td>Check the file.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Cannot parse FHIR resource file &lt;source&gt;: &lt;message&gt;</code></td>
+<td>A file whose <code>resourceType</code> is a conformance type did not parse. <code>&lt;source&gt;</code> is the file path, or <code>&lt;package&gt;#&lt;version&gt;:&lt;entry name&gt;</code> for a package entry. <code>&lt;message&gt;</code> is HAPI's, or <code>the resourceType cannot be read</code> when the <code>resourceType</code> member is not a string.</td>
+<td>Fix the file named in the message.</td>
+<td><code>FhirConformanceLoadErrorTest.unparseableResourceFileThrowsNamingTheFile</code>, <code>FhirConformanceHapiModelTest.unparseableXmlThrowsNamingTheFile</code></td>
+</tr>
+<tr class="odd">
+<td><code>FHIR package file does not exist: &lt;path&gt;</code></td>
+<td><code>packageFile</code> points at nothing.</td>
+<td>Fix the path.</td>
+<td><code>FhirConformanceHapiModelTest.missingPackageFileThrows</code></td>
+</tr>
+<tr class="even">
+<td><code>Cannot read FHIR package file &lt;path&gt;: &lt;message&gt;</code></td>
+<td>The <code>.tgz</code> is unreadable or not an NPM package.</td>
+<td>Re-download the package.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot load FHIR package &lt;id&gt;[#&lt;version&gt;] (not in the FHIR package cache and not retrievable): &lt;message&gt;</code></td>
+<td><code>packageId</code> or an entry of <code>packageIds</code> is not in <code>~/.fhir/packages</code> and the cache manager could not fetch it (offline, wrong id or version). This is the one load path that may use the network.</td>
+<td>Put the package in the cache (see <a href="#part-c-how-to-get-diagnostics">C</a>), or fix id and version.</td>
+<td><code>FhirConformanceLoadErrorTest.missingPackageThrowsNamingIdAndVersion</code></td>
+</tr>
+<tr class="even">
+<td><code>FHIR package &lt;id&gt;[#&lt;version&gt;] not found in the FHIR package cache</code></td>
+<td>The cache manager returned no package.</td>
+<td>As above.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot list FHIR package &lt;name&gt;#&lt;version&gt;: &lt;message&gt;</code></td>
+<td>The package could not be enumerated.</td>
+<td>Re-download the package.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Cannot read &lt;entry&gt; from FHIR package &lt;name&gt;#&lt;version&gt;: &lt;message&gt;</code></td>
+<td>An entry could not be read.</td>
+<td>Re-download the package.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot load dependency &lt;dep&gt; of FHIR package &lt;name&gt;#&lt;version&gt;: &lt;message&gt;</code></td>
+<td><code>resolveDependencies=true</code> and a direct dependency is neither cached nor retrievable.</td>
+<td>Add the dependency to the cache, or set <code>resolveDependencies=false</code>.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Cannot generate a snapshot for &lt;label&gt;: &lt;reason&gt;</code></td>
+<td><code>generateSnapshots=true</code> and a loaded StructureDefinition could not be snapshotted. The load stops at the first one. The reasons are listed in <a href="#a4-snapshot-and-terminology">A4</a>.</td>
+<td>Load the missing base, keep <code>useBaseSpec=true</code>, or set <code>generateSnapshots=false</code>.</td>
+<td><code>FhirConformanceEngineTest.generateSnapshotsFailsTheLoadOnAMissingBase</code></td>
+</tr>
+</tbody>
+</table>
+<h4 id="fhirlogicalmodel-fhirlogicalmodeldriver">FHIRLogicalModel (<code>FhirLogicalModelDriver</code>)</h4>
+<p>The logical driver reads its directory leniently on purpose: a missing directory and a file that is not a logical model give no error, and an unreadable or unparseable file is skipped with a WARNING in the log; see <a href="#b6-the-logical-driver-loads-leniently">B6</a>. A <code>packageId</code> that cannot be loaded is not lenient: it fails the load with the conformance messages above (<code>Cannot load FHIR package ...</code>).</p>
+<h3 id="a3-types-and-property-access">A3. Types and property access</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Thrown by</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Cannot find meta-class '&lt;type&gt;' in model '&lt;model&gt;'</code> (Epsilon's text)</td>
+<td><code>EolModelElementTypeNotFoundException</code> from <code>FhirModel.getAllOfType</code>, <code>getAllOfKind</code>, <code>createInstance</code>; and <code>FhirConformanceModel.checkType</code>, <code>createInstance</code></td>
+<td>The name is not a resource type of the configured FHIR version, not one of the extra names the model knows, or (for <code>createInstance</code>) not a type fhir-emc can construct. Typical causes: a typo, an R5-only type in an R4 model, a <code>FHIRConformance</code> alias spelt wrongly.</td>
+<td>Check spelling and <code>fhirVersion</code>. Extra names: <code>Resource</code> and <code>DomainResource</code> in the core model; <code>Profile</code>, <code>ElementDefinition</code>, <code>ElementDef</code> in the conformance model.</td>
+<td><code>FhirConformanceHapiModelTest.unknownTypeIsRejected</code>, <code>FhirTypeResolverTest</code></td>
+</tr>
+<tr class="even">
+<td><code>Type '&lt;type&gt;' of model '&lt;model&gt;' cannot be instantiated</code> (Epsilon's text)</td>
+<td><code>EolNotInstantiableModelElementTypeException</code> from <code>createInstance</code></td>
+<td>In the core and conformance models, thrown whenever construction fails for any reason, and the original exception is dropped. In the conformance model it is also thrown deliberately for <code>ElementDefinition</code> and <code>ElementDef</code>, which are read-only views.</td>
+<td>Create elements through <code>addElement</code> on a StructureDefinition (A6) instead.</td>
+<td>none found for the deliberate case</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot find enumeration literal &lt;enumeration&gt;#&lt;label&gt; in model &lt;model&gt;</code> (Epsilon's text)</td>
+<td><code>EolEnumerationValueNotFoundException</code> from <code>FhirModel.getEnumerationValue</code> and <code>FhirConformanceModel.getEnumerationValue</code></td>
+<td>In the core model: the enumeration is not one of the three forms <code>EnumName</code>, <code>OwnerType.EnumName</code> and <code>OwnerType.field</code> (R5 and R4 name some enums differently, for example <code>RequestStatus</code> for <code>ServiceRequest.status</code> in R5), the name is ambiguous or unknown, or the code is not valid. The conformance model supports no enumerations: it <strong>always</strong> throws this.</td>
+<td>Use the core <code>FHIR</code> model for enumeration literals (<code>FHIR!ServiceRequestStatus#active</code>; write a dotted name in backticks), or assign the code as text (<code>sd.status = 'draft'</code>).</td>
+<td><code>FhirModelTest.testGetEnumerationValueInvalidLabelThrows</code>, <code>...UnknownFieldThrows</code></td>
+</tr>
+<tr class="even">
+<td><code>Cannot get property of non-FHIR object: &lt;object&gt;</code></td>
+<td><code>FhirPropertyGetter.invoke</code> (<code>EolRuntimeException</code>)</td>
+<td>The property was read on something that is not a HAPI <code>IBase</code>, such as an EOL string or a <code>Sequence</code>.</td>
+<td>Make sure the expression is a model element.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot resolve property '&lt;p&gt;'</code> (message may be empty; the cause carries the detail)</td>
+<td><code>FhirPropertyGetter.invoke</code></td>
+<td><code>&lt;p&gt;</code> is neither an annotated child of the HAPI class nor a <code>get&lt;P&gt;()</code> or <code>get&lt;P&gt;Element()</code> method. The usual cause is the property name: use the FHIR element name (<code>birthDate</code>, not <code>birth_date</code>). The cause is typically a <code>NoSuchMethodException</code> naming <code>get&lt;P&gt;Element</code>.</td>
+<td>Use the FHIR element name; check the <a href="../foundations/instance-driver.html">instance driver page</a>.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Cannot set property of non-FHIR object: &lt;object&gt;</code></td>
+<td><code>FhirPropertySetter.invoke</code></td>
+<td>As for the getter.</td>
+<td>As for the getter.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot set property '&lt;p&gt;'</code> (message may be empty; the cause carries the detail)</td>
+<td><code>FhirPropertySetter.invoke</code></td>
+<td>The cause is one of the next two rows, or a reflection failure.</td>
+<td>Read the cause.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>'&lt;code&gt;' is not a valid &lt;EnumClass&gt; code</code> (in the cause)</td>
+<td><code>FhirPropertySetter.setViaReflection</code> (<code>IllegalArgumentException</code>)</td>
+<td>A string was assigned to an enum-typed property and HAPI's <code>fromCode</code> rejected it, for example <code>sd.status = 'drafft'</code>.</td>
+<td>Use a valid code of the value set.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>No settable property '&lt;p&gt;' on &lt;Class&gt;</code> (in the cause)</td>
+<td><code>FhirPropertySetter.setViaReflection</code> (<code>NoSuchFieldException</code>)</td>
+<td>No setter, no annotated child with that name.</td>
+<td>Use the FHIR element name.</td>
+<td>none found</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a4-snapshot-and-terminology">A4. Snapshot and terminology</h3>
+<p>All of these are <code>ConformanceEngineException</code> (unchecked) unless the row says otherwise. Details of the algorithm are in <a href="../foundations/validation-and-terminology.html">validation and terminology</a> and the operations are in <a href="../foundations/conformance-operations.html">conformance operations</a>. <code>&lt;label&gt;</code> is the definition's <code>url</code>, or <code>StructureDefinition &lt;id&gt;</code> when it has none.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Thrown by</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>snapshot() needs a StructureDefinition, not &lt;object&gt;</code></td>
+<td><code>FhirConformanceModel.snapshot</code></td>
+<td><code>snapshot()</code> was called with a resource of another type. The contributor also offers <code>snapshot()</code> on ValueSets, so <code>someValueSet.snapshot()</code> in EOL reaches this message too.</td>
+<td>Pass a StructureDefinition.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Cannot generate a snapshot for &lt;label&gt;: it has no baseDefinition</code></td>
+<td><code>ConformanceEngine.ensureSnapshot</code></td>
+<td>The definition is a differential-only profile whose <code>baseDefinition</code> is empty.</td>
+<td>Set <code>baseDefinition</code> (<code>createProfile(url, baseUrl)</code> does).</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot generate a snapshot for &lt;label&gt;: base definition &lt;url&gt; is not loaded</code> followed by <code> (useBaseSpec=false, so the base specification is not available)</code> when that setting is false</td>
+<td><code>ConformanceEngine.ensureSnapshot</code></td>
+<td>The base (or, further up, an ancestor) is neither among the loaded resources nor in the base specification. The definition is left unchanged: no partial snapshot.</td>
+<td>Load the base, or set <code>useBaseSpec=true</code>.</td>
+<td><code>FhirConformanceEngineTest.missingBaseNamesTheCanonicalAndLeavesNoPartialSnapshot</code>, <code>missingBaseFurtherUpTheChainNamesIt</code>, <code>useBaseSpecFalseDoesNotReadTheBaseSpecification</code></td>
+</tr>
+<tr class="even">
+<td><code>Cannot generate a snapshot for &lt;label&gt;: its baseDefinition chain is circular</code></td>
+<td><code>ConformanceEngine.ensureSnapshot</code></td>
+<td>The <code>baseDefinition</code> links return to a definition already being processed.</td>
+<td>Break the cycle.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot generate a snapshot for &lt;label&gt;: &lt;message&gt;</code></td>
+<td><code>ConformanceEngine.ensureSnapshot</code></td>
+<td>HAPI's snapshot generator threw; <code>&lt;message&gt;</code> is HAPI's.</td>
+<td>Read the HAPI message; the cause is attached.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Cannot generate a snapshot for &lt;label&gt;: the snapshot generator returned none</code></td>
+<td><code>ConformanceEngine.ensureSnapshot</code></td>
+<td>The generator returned no elements.</td>
+<td>Check the differential.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>Cannot read FHIR core package &lt;id&gt;#&lt;version&gt; from the FHIR package cache: &lt;message&gt;</code></td>
+<td><code>ConformanceEngine.baseSpec</code></td>
+<td>The package cache folder could not be read. <code>&lt;id&gt;#&lt;version&gt;</code> is <code>hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code>.</td>
+<td>Check <code>~/.fhir/packages</code>.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>useBaseSpec=true needs the FHIR core package &lt;id&gt;#&lt;version&gt; in the FHIR package cache (&lt;folder&gt;), which does not contain it: add it to the cache or set useBaseSpec=false</code></td>
+<td><code>ConformanceEngine.baseSpec</code></td>
+<td>The core package is absent. <code>&lt;folder&gt;</code> is <code>~/.fhir/packages</code> unless a test set another. The driver never downloads the core package. Raised on the first operation that builds the chain, not at load.</td>
+<td>Populate the cache (<code>ci/populate-fhir-package-cache.sh</code>), or set <code>useBaseSpec=false</code>.</td>
+<td><code>FhirConformanceEngineTest.missingCorePackageFailsNamingPackageAndVersion</code></td>
+</tr>
+<tr class="odd">
+<td><code>Cannot read FHIR core package &lt;id&gt;#&lt;version&gt;: &lt;message&gt;</code></td>
+<td><code>ConformanceEngine.baseSpec</code></td>
+<td>A file in the package could not be read or parsed.</td>
+<td>Replace the package in the cache.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Not a StructureDefinition: &lt;object&gt;</code></td>
+<td><code>ConformanceEngine.hasSnapshot</code></td>
+<td>An internal check on a non-StructureDefinition.</td>
+<td>Not expected from a script.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>ValueSet &lt;url&gt; is not expandable: &lt;reason&gt;</code>; <code>&lt;url&gt;</code> is <code>(no url)</code> if there is none (<code>NotExpandableException</code>, a subclass; <code>getMissing()</code> gives the canonical URL of the missing resource or <code>null</code>)</td>
+<td><code>ConformanceEngine.expand</code>, <code>contains</code></td>
+<td>The reasons follow. The engine never returns an empty expansion for this.</td>
+<td>See each reason.</td>
+<td><code>FhirConformanceEngineTest.snomedIsAOfflineIsNotExpandableR4</code>, <code>...R5</code>, <code>importedValueSetThatIsNotLoadedIsNamed</code></td>
+</tr>
+<tr class="even">
+<td>... reason: <code>CodeSystem &lt;system&gt; is not loaded and no terminologyServer is configured</code></td>
+<td><code>requireExpandable</code></td>
+<td>The value set includes a system without listing the codes and the CodeSystem is not loaded, or is a stub (<code>content=not-present</code>, such as SNOMED CT in the core package). An <code>exclude</code> without filters over a missing system is ignored.</td>
+<td>Load the CodeSystem, or set <code>terminologyServer</code>.</td>
+<td>as above</td>
+</tr>
+<tr class="odd">
+<td>... reason: <code>the imported ValueSet &lt;url&gt; is not loaded and no terminologyServer is configured</code></td>
+<td><code>requireExpandable</code></td>
+<td>An <code>include.valueSet</code> points at a ValueSet that is not loaded (a <code>url|version</code> falls back to the bare URL).</td>
+<td>Load it, or set <code>terminologyServer</code>.</td>
+<td><code>importedValueSetThatIsNotLoadedIsNamed</code></td>
+</tr>
+<tr class="even">
+<td>... reason: <code>the filter &lt;property&gt; &lt;op&gt; &lt;value&gt; over CodeSystem &lt;system&gt; is not supported offline (only concept is-a and descendent-of)</code></td>
+<td><code>select</code></td>
+<td>Offline filtering supports only <code>concept is-a</code> and <code>concept descendent-of</code>; anything else over a loaded CodeSystem is an error, never a wider expansion.</td>
+<td>Use a supported filter, or a terminology server.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td>... reason: <code>code &lt;code&gt; of the filter is not in CodeSystem &lt;system&gt;</code></td>
+<td><code>select</code></td>
+<td>The filter's code does not occur in the loaded CodeSystem.</td>
+<td>Fix the code.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td>... reason: <code>no terminology layer can expand it</code> / <code>no terminology layer can check membership</code></td>
+<td><code>expand</code> / <code>contains</code></td>
+<td>The chain returned no outcome.</td>
+<td>Check the configuration.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td>... reason: <code>&lt;message&gt;</code> of the terminology server or of HAPI (RuntimeException while expanding), or the outcome's error text</td>
+<td><code>expand</code>, <code>contains</code></td>
+<td>A configured <code>terminologyServer</code> refused or could not be reached, or HAPI reported an error. The server is contacted at first use, never at load.</td>
+<td>Check <code>terminologyServer</code> and the server's log.</td>
+<td><code>FhirConformanceEngineTest</code> (<code>terminologyServerIsAskedForWhatTheLoadedResourcesCannotAnswer</code>, with a server that answers with an error)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="a5-validation-and-fhirpath">A5. Validation and FHIRPath</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Thrown by</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>validate() needs a resource, not &lt;target&gt;</code></td>
+<td><code>ConformanceValidationContributor.validate</code></td>
+<td><code>validate()</code> was called on an element or datatype, not a resource. (<code>evaluate</code> accepts elements.)</td>
+<td>Call it on the resource.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>The resource does not belong to a FHIRConformance model</code></td>
+<td><code>ConformanceEngineContributor.modelOf</code></td>
+<td><code>snapshot()</code>, <code>expand()</code> or <code>contains()</code> on a resource that no <code>FHIRConformance</code> model owns, when the script has no model or more than one.</td>
+<td>Add the resource to a model, or use a single conformance model.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>No FHIRConformance model of the resource's FHIR version is available</code></td>
+<td><code>ConformanceValidationContributor.modelOf</code></td>
+<td><code>validate()</code> or <code>evaluate()</code> on a resource that no model owns, and no model has the resource's FHIR version (the version is guessed from the class name, <code>org.hl7.fhir.r5.</code> means R5).</td>
+<td>Load a <code>FHIRConformance</code> model of that version.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Validation failed: &lt;message&gt;</code></td>
+<td><code>ConformanceEngine.validate</code></td>
+<td>HAPI's validator threw.</td>
+<td>Read the cause. A historic cause was a missing <code>icu4j</code> (A8).</td>
+<td><code>FhirConformanceEngineTest.validatorMessageFormattingNeedsIcu4j</code></td>
+</tr>
+<tr class="odd">
+<td><code>FHIRPath '&lt;expression&gt;': &lt;message&gt;</code></td>
+<td><code>ConformanceEngine.evaluate</code></td>
+<td>The expression has a syntax or evaluation error.</td>
+<td>Fix the expression.</td>
+<td><code>ConformanceValidationTest.invalidFhirPathIsAnEolError</code></td>
+</tr>
+</tbody>
+</table>
+<p>One failure inside <code>validate(profileUrl)</code> is returned, not thrown: an <code>Issue</code> with severity <code>error</code>, code <code>not-found</code> and message <code>Profile &lt;url&gt; could not be found in the loaded definitions[ (useBaseSpec=false, so the base specification is not available)], so the resource was not validated against it</code>. The same <code>url|version</code> mistake is an error, not a pass (<code>ConformanceValidationTest.unresolvedProfileIsAnErrorNotAPass</code>). Count errors with <code>select(i | i.severity = 'error')</code>.</p>
+<h3 id="a6-authoring">A6. Authoring</h3>
+<p>Thrown by <code>ConformanceAuthoring</code> before anything is changed. All are <code>IllegalArgumentException</code> except where stated. Test class for all of them: <code>ConformanceAuthoringTest</code>.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Message</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>&lt;what&gt; must not be empty</code>, where <code>&lt;what&gt;</code> is one of <code>createProfile: the profile url</code>, <code>createProfile: the base definition url</code>, <code>createValueSet: the value set url</code>, <code>include: the code system</code>, <code>addElement: the path</code>, <code>bindTo: the value set url</code>, <code>addSlice: the slice name</code>, <code>sliceBy: the discriminator path</code>, <code>addMapping: the mapping identity</code></td>
+<td>A required string was null or blank.</td>
+<td>Pass a value.</td>
+</tr>
+<tr class="even">
+<td><code>A resource with the url '&lt;url&gt;' already exists in the model; cannot create the profile</code> (or <code>value set</code>)</td>
+<td><code>createProfile</code> or <code>createValueSet</code> with a url that <code>resolve()</code> already finds.</td>
+<td>Use another url, or reuse the existing resource.</td>
+</tr>
+<tr class="odd">
+<td><code>include: codes must not be blank</code></td>
+<td>A code in the list was null or blank.</td>
+<td>Remove it.</td>
+</tr>
+<tr class="even">
+<td><code>addElement on an element takes the name of a child, not a path: '&lt;path&gt;'</code></td>
+<td><code>element.addElement('a.b')</code> was given a dotted or colon path.</td>
+<td>Give a child name, or call <code>addElement(path)</code> on the StructureDefinition.</td>
+</tr>
+<tr class="odd">
+<td><code>addElement: malformed path '&lt;id&gt;'</code></td>
+<td>The path starts or ends with <code>.</code> or <code>:</code>, contains <code>..</code> or <code>:.</code>.</td>
+<td>Fix the path.</td>
+</tr>
+<tr class="even">
+<td><code>addElement: '&lt;id&gt;' already exists in the &lt;differential or snapshot&gt; of &lt;url&gt;</code></td>
+<td>An element with that id is already there.</td>
+<td>Use the existing element (<code>constrain</code> it).</td>
+</tr>
+<tr class="odd">
+<td><code>addElement: unknown parent path '&lt;parent&gt;' for '&lt;id&gt;' in the &lt;where&gt;; add the parent element first</code></td>
+<td>The parent of the new element is not in the list (the root element may be absent).</td>
+<td>Add the parent first.</td>
+</tr>
+<tr class="even">
+<td><code>constrain: min must not be negative, got &lt;min&gt;</code></td>
+<td><code>min &lt; 0</code>.</td>
+<td>Use <code>0</code> or more.</td>
+</tr>
+<tr class="odd">
+<td><code>constrain: max must be a number or '*', got '&lt;max&gt;'</code></td>
+<td><code>max</code> is not digits or <code>*</code>.</td>
+<td>Use a number or <code>'*'</code>.</td>
+</tr>
+<tr class="even">
+<td><code>constrain: max &lt;m&gt; is below min &lt;min&gt;</code></td>
+<td><code>max &lt; min</code>.</td>
+<td>Fix the bounds.</td>
+</tr>
+<tr class="odd">
+<td><code>bindTo: unknown binding strength '&lt;s&gt;'; expected one of required, extensible, preferred, example</code></td>
+<td>Misspelt strength (matching ignores case).</td>
+<td>Use one of the four.</td>
+</tr>
+<tr class="even">
+<td><code>addSlice: invalid slice name '&lt;name&gt;'</code></td>
+<td>The name contains <code>.</code>, <code>:</code> or whitespace.</td>
+<td>Use a plain name.</td>
+</tr>
+<tr class="odd">
+<td><code>addSlice: '&lt;id&gt;' is itself a slice; slice its parent element</code></td>
+<td><code>addSlice</code> called on a slice.</td>
+<td>Call it on the sliced element.</td>
+</tr>
+<tr class="even">
+<td><code>sliceBy: unknown discriminator type '&lt;t&gt;'; expected one of [value, exists, pattern, type, profile, position]</code></td>
+<td>Misspelt type.</td>
+<td>Use one of the six.</td>
+</tr>
+<tr class="odd">
+<td><code>sliceBy: unknown slicing rules '&lt;r&gt;'; expected one of [closed, open, openAtEnd]</code></td>
+<td>Misspelt rules.</td>
+<td>Use one of the three.</td>
+</tr>
+<tr class="even">
+<td><code>&lt;operation&gt; with one argument/none needs the url as its target, but the target is &lt;Class or null&gt;</code></td>
+<td><code>createProfile(baseUrl)</code> or <code>createValueSet()</code> called on something that is not a string.</td>
+<td>Call it on the url string.</td>
+</tr>
+<tr class="odd">
+<td><code>&lt;operation&gt; needs a StructureDefinition (or an element) as its target, but the target is &lt;Class&gt;</code> / <code>... needs a ValueSet as its target ...</code> / <code>... needs an ElementDefinition as its target ...</code></td>
+<td>The operation was called on the wrong kind of object (<code>addElement</code> needs the first; <code>include</code> the second; <code>constrain</code>, <code>bindTo</code>, <code>addSlice</code>, <code>sliceBy</code>, <code>addMapping</code> the third).</td>
+<td>Call it on the right target.</td>
+</tr>
+<tr class="even">
+<td><code>The element '&lt;id&gt;' does not belong to a StructureDefinition of a FHIRConformance model</code></td>
+<td>The element is not owned by any loaded model (for example it was built by hand).</td>
+<td>Author through a model-owned definition.</td>
+</tr>
+<tr class="odd">
+<td><code>No FHIRConformance model is available to add the resource to</code> (<code>IllegalStateException</code>)</td>
+<td><code>createProfile</code> or <code>createValueSet</code> ran with no <code>FHIRConformance</code> model in the script.</td>
+<td>Load one first.</td>
+</tr>
+<tr class="even">
+<td><code>Cannot create a &lt;type&gt; in the model: &lt;message&gt;</code> (<code>IllegalStateException</code>)</td>
+<td>The model could not instantiate the type.</td>
+<td>Read <code>&lt;message&gt;</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>Unsupported FHIR version &lt;enum&gt;: expected R4 or R5</code></td>
+<td><code>SdAccess.forContext</code> on a context of another version. Not reachable through a loaded model.</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>The logical driver's authoring operations (<code>addChild</code>, <code>addBackbone</code>, <code>bindTo</code>, <code>addMapping</code>, <code>declareMappingIdentity</code>) raise no messages of their own. <code>storeFsh(directory)</code> on a <code>LogicalModel</code> raises <code>Failed to write FSH for &lt;model name&gt;</code> (<code>RuntimeException</code>, cause the <code>IOException</code>); see <a href="#a7-store">A7</a> for the driver-level <code>storeFsh</code>.</p>
+<h3 id="a7-store">A7. Store</h3>
+<p><code>store()</code> and <code>store(location)</code> do not throw; they return a boolean.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Driver</th>
+<th>Behaviour</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>FHIR</td>
+<td><code>store()</code> returns <code>false</code> if no source was configured (no directory and no server) or if any exception occurred, and the exception is discarded. <code>store(location)</code> returns <code>false</code> on any exception, also discarded.</td>
+<td><code>FhirModel.store</code></td>
+</tr>
+<tr class="even">
+<td>FHIRConformance</td>
+<td><code>store()</code> and <code>store(location)</code> always return <code>false</code> and write nothing.</td>
+<td><code>FhirConformanceModel.store</code></td>
+</tr>
+<tr class="odd">
+<td>FHIRLogicalModel</td>
+<td><code>store()</code> returns <code>false</code> without a loaded model or a <code>logicalModelDirectory</code>. <code>store(location)</code> writes one file per logical model and returns <code>true</code> only if every file was written: a failure is logged at SEVERE (<code>Cannot write &lt;file&gt;: &lt;reason&gt;</code>), the other files are still written, and the call returns <code>false</code>. <code>storeFsh(directory)</code> behaves the same way (<code>Cannot write FSH for &lt;name&gt; to &lt;dir&gt;: &lt;reason&gt;</code>).</td>
+<td><code>FhirLogicalModelDriver</code></td>
+</tr>
+<tr class="even">
+<td><code>FshExportCli</code></td>
+<td>Prints <code>Usage: FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code> and exits 1 with fewer than two arguments; prints <code>storeFsh reported failure (see the log above; is a model loaded from &lt;dir&gt;?)</code> and exits 1 if <code>storeFsh</code> returns <code>false</code>.</td>
+<td><code>FshExportCli</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>storeOnDisposal=true</code> (an Epsilon property, see <code>ant/build.xml</code>) calls <code>store()</code> when the model is disposed and ignores the result (<code>Model.dispose()</code> in Epsilon), so a failed store on disposal is silent.</p>
+<h3 id="a8-headless-and-osgi">A8. Headless and OSGi</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom or message</th>
+<th>Where from</th>
+<th>Meaning and usual cause</th>
+<th>Fix</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Method '&lt;name&gt;' not found</code> (for example <code>Method 'expand' not found</code>), optionally followed by <code> for: &lt;object&gt;</code> (Epsilon's text)</td>
+<td>Epsilon's <code>EolIllegalOperationException</code></td>
+<td>In an <code>epsilon.eol</code>, <code>epsilon.evl</code> or <code>epsilon.egl</code> Ant task of an Epsilon build that does not discover extension-registered operation contributors, <code>snapshot()</code>, <code>expand()</code>, <code>contains()</code>, <code>validate()</code>, <code>evaluate()</code>, <code>resolve()</code>, <code>getChildren()</code> and the authoring operations are unknown. The README states that builds from <code>2.9.0.202610022019</code> onward discover them.</td>
+<td>Run <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> at the top of the script.</td>
+<td><code>AntContributorDiscoveryTest.withoutThePreambleTheOperationsAreNotFound</code> (skipped, not failed, on an Epsilon that discovers them)</td>
+</tr>
+<tr class="even">
+<td><code>Called method '&lt;name&gt;' on undefined object</code> (Epsilon's text)</td>
+<td>Epsilon's <code>EolIllegalOperationException</code></td>
+<td>An operation was called on <code>null</code>, typically after <code>resolve()</code> returned <code>null</code> for a url that is not loaded.</td>
+<td>Test for <code>null</code> after <code>resolve()</code>.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>no Epsilon context to install the operation contributors on</code> (<code>IllegalArgumentException</code>)</td>
+<td><code>FhirOperationContributors.install(IEolContext)</code></td>
+<td><code>install</code> was called from Java with a <code>null</code> context.</td>
+<td>Pass the module's context.</td>
+<td>none found</td>
+</tr>
+<tr class="even">
+<td><code>Could not instantiate the operation contributor &lt;class&gt; registered by &lt;bundle&gt;</code> (<code>IllegalStateException</code>)</td>
+<td><code>FhirOperationContributors.install</code></td>
+<td>A class registered at <code>org.eclipse.epsilon.common.dt.operationContributor</code> could not be created or is not an <code>OperationContributor</code>.</td>
+<td>Fix the registering bundle named in the message.</td>
+<td>none found</td>
+</tr>
+<tr class="odd">
+<td><code>install()</code> returns <code>0</code> and nothing is registered</td>
+<td><code>FhirOperationContributors.install</code></td>
+<td>Outside OSGi there is no extension registry (<code>Platform.isRunning()</code> is false), so there is nothing to install.</td>
+<td>Outside OSGi construct the contributors for a model: <code>new ConformanceEngineContributor(model)</code> and the others take a model in the constructor.</td>
+<td><code>OperationContributorInstallTest</code> (inside Equinox)</td>
+</tr>
+<tr class="even">
+<td><code>epsilon.loadModel</code> fails for <code>type="FHIR"</code>, <code>"FHIRConformance"</code> or <code>"FHIRLogicalModel"</code></td>
+<td><code>epsilon.loadModel</code> looks the type up in <code>org.eclipse.epsilon.common.dt.modelType</code>, which is declared in the <strong><code>dt</code></strong> bundle's <code>plugin.xml</code>, not in the driver bundles</td>
+<td>The <code>org.eclipse.epsilon.emc.fhir.dt</code> bundle is not in the runtime, so the type does not resolve. An unknown type fails with a <code>CoreException</code> (<code>AntModelTypeTest.anUnregisteredTypeStillFails</code>).</td>
+<td>Install the <code>dt</code> bundle with the drivers.</td>
+<td><code>AntModelTypeTest</code> (the three types resolve and load), <code>ModelTypeRegistryTest</code></td>
+</tr>
+<tr class="odd">
+<td><code>HAPI-2200: No Cache Service Providers found</code></td>
+<td>HAPI, named in the <code>BundleClassLoaderScope</code> class comment (not a message of this code)</td>
+<td>HAPI finds its cache service with <code>ServiceLoader</code> on the thread context class loader; under Ant that loader cannot see the dependency bundle. The model's operations run inside <code>BundleClassLoaderScope</code>, which sets the loader to the dependency bundle's. Direct HAPI calls from your own Java code, outside those operations, may still see it.</td>
+<td>Run HAPI calls inside the model operations, or set the context class loader to <code>FhirContext.class.getClassLoader()</code> yourself.</td>
+<td><code>AntModelTypeTest.validateAndEvaluateRunInAnEolTask</code></td>
+</tr>
+<tr class="even">
+<td><code>NoClassDefFoundError com.ibm.icu.text.PluralRules</code> on the first validator error</td>
+<td>Named in the comment of <code>FhirConformanceEngineTest.validatorMessageFormattingNeedsIcu4j</code></td>
+<td><code>icu4j</code> missing from the dependency bundle's classpath. It is listed in <code>Bundle-ClassPath</code> as <code>lib/icu4j.jar</code> now.</td>
+<td>Do not trim the dependency bundle's jars.</td>
+<td>the test above checks the plain classpath only; see Open questions</td>
+</tr>
+</tbody>
+</table>
+<h2 id="part-b-symptoms-without-an-exception">Part B. Symptoms without an exception</h2>
+<h3 id="b1-configuration-is-lenient">B1. Configuration is lenient</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom</th>
+<th>Cause in the code</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A <code>FHIR</code> or <code>FHIRLogicalModel</code> with <code>fhirVersion=R5x</code> (or any other text) behaves as R4</td>
+<td><code>"R5".equalsIgnoreCase(fhirVersion) ? forR5() : forR4()</code> in <code>FhirModel.load</code>; <code>FhirLogicalModelDriver.setFhirVersion</code> does the same. The conformance driver rejects it (A1).</td>
+<td>Spell it <code>R4</code> or <code>R5</code>.</td>
+</tr>
+<tr class="even">
+<td><code>sourceType=Server</code> (capital S) reads the directory instead</td>
+<td><code>SOURCE_TYPE_SERVER.equals(sourceType)</code> is case-sensitive; also <code>sourceType=server</code> with no <code>serverUrl</code> falls to <code>directory</code>.</td>
+<td>Use lower-case <code>server</code> and set <code>serverUrl</code>.</td>
+</tr>
+<tr class="odd">
+<td>A model with neither <code>directory</code> nor <code>serverUrl</code> is empty and <code>store()</code> returns <code>false</code></td>
+<td><code>FhirModel.load()</code> returns early; <code>source</code> stays <code>null</code>.</td>
+<td>Set a source.</td>
+</tr>
+<tr class="even">
+<td><code>useBaseSpec=ture</code>, <code>resolveDependencies=yes</code> or <code>generateSnapshots=1</code> all mean <code>false</code> (so does <code>readOnLoad=yes</code> on the logical driver)</td>
+<td><code>Boolean.parseBoolean</code>: only <code>true</code> (any case) is true. Note that <code>useBaseSpec</code> then silently turns <strong>off</strong> although its default is <code>true</code>.</td>
+<td>Write <code>true</code> or <code>false</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>readOnLoad=false</code> has no effect on a <code>FHIR</code> or <code>FHIRConformance</code> model</td>
+<td>Neither <code>load()</code> reads the Epsilon <code>readOnLoad</code> flag. The logical driver reads it and skips the directory and any package.</td>
+<td>Do not rely on it for these two drivers.</td>
+</tr>
+<tr class="even">
+<td><code>packageVersion</code> is ignored</td>
+<td>It applies only together with <code>packageId</code>; entries of <code>packageIds</code> carry their own <code>#version</code>.</td>
+<td>Use <code>packageId</code> and <code>packageVersion</code> together, or <code>id#version</code> in <code>packageIds</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>resourceTypes</code> is ignored for a file source</td>
+<td>Only the server source uses it.</td>
+<td>none</td>
+</tr>
+<tr class="even">
+<td><code>resourceTypes=Patient, Observation</code> asks the server for <code>" Observation"</code></td>
+<td>The list is split on <code>,</code> and not trimmed (also warned in the dialog). The server search fails and only stderr says so.</td>
+<td>Remove the spaces.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b2-an-empty-allinstances-on-a-fhir-model">B2. An empty <code>allInstances()</code> on a <code>FHIR</code> model</h3>
+<p>Work through these in order.</p>
+<ol type="1">
+<li><strong>No source configured</strong>, or a <code>directory</code> that does not exist: <code>FhirFileSource.loadResources</code> returns an empty list if the path is not a directory (no message).</li>
+<li><strong>Wrong extension or location.</strong> Only direct children of the directory with the extension <code>.json</code> or <code>.xml</code> (case-insensitive) are read; subdirectories are not entered; other files are ignored without a message.</li>
+<li><strong>Invalid files were skipped</strong>: look for <code>Skipping invalid FHIR file: ...</code> on stderr (B3).</li>
+<li><strong>The files hold Bundles.</strong> A file is parsed to one resource; a <code>Bundle</code> stays a <code>Bundle</code> and its entries are not unpacked, so <code>Patient.allInstances()</code> does not see patients inside it. <code>Bundle.allInstances()</code> does.</li>
+<li><strong>Server source</strong>: an unreachable server, a failing search or an empty server all produce an empty model; the failure appears only as <code>Failed to load &lt;type&gt; from server: &lt;message&gt;</code> on stderr (B3). Only the types in <code>resourceTypes</code> are searched, <strong><code>Patient</code> and <code>Observation</code> if it is unset</strong>, and only the first page of results is used (the code follows no paging links).</li>
+<li><strong>Wrong type name or the wrong model.</strong> A type name the model does not know raises the A3 error instead of returning an empty collection; a valid type with no instances returns an empty one.</li>
+</ol>
+<h3 id="b3-silently-skipped-files-and-failed-searches">B3. Silently skipped files and failed searches</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Where</th>
+<th>What is skipped</th>
+<th>How to see it</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FhirFileSource</code> (core)</td>
+<td>Any <code>.json</code> or <code>.xml</code> file that does not parse</td>
+<td>stderr line <code>Skipping invalid FHIR file: &lt;name&gt; (&lt;message&gt;)</code> (name only, not the directory)</td>
+</tr>
+<tr class="even">
+<td><code>FhirServerSource</code> (core)</td>
+<td>Any resource type whose search failed</td>
+<td>stderr line <code>Failed to load &lt;type&gt; from server: &lt;message&gt;</code></td>
+</tr>
+<tr class="odd">
+<td><code>ConformanceLoader</code> (conformance)</td>
+<td>Files that are not FHIR resources (no top-level <code>resourceType</code>, such as <code>package.json</code>); resources of other types than StructureDefinition, ValueSet, CodeSystem, ConceptMap, CapabilityStatement, SearchParameter, OperationDefinition, ImplementationGuide (they are not even parsed); files not ending in lower-case <code>.json</code> or <code>.xml</code>; subdirectories; non-<code>.json</code> entries of a package</td>
+<td>Nothing is printed. A conformance file that <em>is</em> of a conformance type but does not parse is <strong>not</strong> skipped: it fails the load (A2). <code>FhirConformanceLoadErrorTest.jsonThatIsNotAFhirResourceIsIgnored</code>, <code>nonConformanceResourceTypesAreIgnored</code></td>
+</tr>
+<tr class="even">
+<td><code>FhirLogicalModelDriver</code> (through <code>ConformanceLoader</code> in lenient mode)</td>
+<td>A missing directory; files not ending in lower-case <code>.json</code> or <code>.xml</code>; resources that are not StructureDefinitions with <code>kind=logical</code></td>
+<td>Nothing is printed (B6). A file that cannot be read or parsed is logged at WARNING (<code>Skipping &lt;file&gt;: ...</code>) through <code>java.util.logging</code>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b4-a-conformance-model-with-fewer-things-than-expected">B4. A conformance model with fewer things than expected</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>resolve('&lt;url&gt;')</code> returns <code>null</code>; <code>Profile.all</code> lacks a definition</td>
+<td><code>resolve</code> never throws; it returns <code>null</code> for a canonical that no loaded resource has (<code>FhirConformanceModel.resolve</code>). <code>Profile.all</code> holds only StructureDefinitions whose <code>derivation</code> is <code>constraint</code>; one without a <code>derivation</code> is in <code>StructureDefinition.all</code> only.</td>
+<td>Check the <code>url</code> and <code>derivation</code> of the file.</td>
+</tr>
+<tr class="even">
+<td>A resource without a <code>url</code> is invisible to <code>resolve</code>, snapshots and validation</td>
+<td>The canonical index skips resources with no <code>url</code>, and the chain skips them ("not addressable yet", <code>ConformanceEngine.chain</code>). The chain also holds only StructureDefinition, ValueSet, CodeSystem and SearchParameter; the other loaded types are not used for validation.</td>
+<td>Give the resource a <code>url</code>.</td>
+</tr>
+<tr class="odd">
+<td>Two loaded versions of the same url: <code>resolve(url)</code> gives one of them</td>
+<td>The later loaded wins for the bare url; <code>url|version</code> finds each.</td>
+<td>Resolve with <code>url|version</code>.</td>
+</tr>
+<tr class="even">
+<td><code>ElementDefinition.all</code> changes after <code>snapshot()</code>; element objects held earlier are not in it any more</td>
+<td>While a definition has no snapshot its elements are the differential ones; once it has one, the snapshot elements are the model's elements (the differential ones remain <code>owned</code>).</td>
+<td>Re-query after <code>snapshot()</code>.</td>
+</tr>
+<tr class="odd">
+<td>A boolean element such as <code>abstract</code> reads <code>false</code> instead of <code>null</code></td>
+<td><code>FhirConformancePropertyGetter</code> returns <code>false</code> for an unset single-valued boolean. The core model does not do this.</td>
+<td>none</td>
+</tr>
+<tr class="even">
+<td>A <code>FHIRConformance</code> operation that needs the network does nothing or fails</td>
+<td>The default configuration makes no network requests (<code>ConformanceValidationTest.defaultConfigurationMakesNoNetworkRequests</code>); only a not-cached package (A2) or a configured <code>terminologyServer</code> (A4) can.</td>
+<td>Check those two settings.</td>
+</tr>
+<tr class="odd">
+<td>The first <code>snapshot()</code>, <code>expand()</code>, <code>validate()</code> or <code>evaluate()</code> takes seconds</td>
+<td>The chain and the base specification are built at first use and the base specification is then kept (<code>FhirConformanceEngineTest.chainIsBuiltLazilyAndTheBaseSpecificationReadOnce</code>).</td>
+<td>Expected; do the first call early.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b5-stale-snapshots">B5. Stale snapshots</h3>
+<p>The model regenerates a snapshot only in the cases below; otherwise it keeps what it has.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>snapshot()</code> returns the same snapshot after you changed the differential with an <strong>EOL property assignment</strong> (for example <code>element.min = 1</code>)</td>
+<td>Only the authoring operations (<code>addElement</code>, <code>constrain</code>, <code>bindTo</code>, <code>addSlice</code>, <code>sliceBy</code>, <code>addMapping</code>) mark a snapshot stale (<code>markSnapshotStale</code>). A property assignment through <code>FhirConformancePropertySetter</code> calls <code>changed()</code>, which resets the canonical and element indexes and the chain, but marks no snapshot stale.</td>
+<td>Use the authoring operations. Clearing the snapshot by hand is untested (see Open questions).</td>
+</tr>
+<tr class="even">
+<td>An existing snapshot is wrong or out of date against its base, and is never refreshed</td>
+<td>A snapshot that is present and current is never regenerated, even if the base changed (<code>FhirConformanceEngineTest.existingSnapshotIsNeverRegenerated</code>).</td>
+<td>Clear the snapshot by hand (untested, see Open questions) or recreate the definition.</td>
+</tr>
+<tr class="odd">
+<td>A profile derived from an edited profile keeps its old snapshot</td>
+<td>After an authoring edit only the edited definition is regenerated; "snapshots of other definitions derived from an edited one are not refreshed" (<code>FhirConformanceModel.snapshot</code> Javadoc).</td>
+<td>Regenerate the derived ones yourself.</td>
+</tr>
+<tr class="even">
+<td>Changes made through the HAPI Java API are not seen by <code>resolve()</code>, <code>ElementDefinition.all</code> or validation</td>
+<td>The model's indexes and chain are invalidated by its own operations and by EOL property assignments, <strong>not</strong> by direct changes to HAPI objects (class comment of <code>FhirConformanceModel</code>).</td>
+<td>Call <code>model.invalidate()</code> after such changes.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b6-the-logical-driver-loads-leniently">B6. The logical driver loads leniently</h3>
+<p><code>FhirLogicalModelDriver</code> reads its directory through the conformance loader in lenient mode: a <code>logicalModelDirectory</code> that is not a directory gives an empty model without a message, and a resource that is not a StructureDefinition with <code>kind=logical</code> is dropped without one (<code>ConformanceLoader.loadDirectory</code>, <code>FhirLogicalModelDriver.accept</code>). A file that cannot be read or parsed is skipped and logged at WARNING with its name and the reason. Both <code>.json</code> and <code>.xml</code> files are read, with lower-case extensions. A definition is held as read, with its snapshot and differential, and nothing is converted between FHIR versions (what the parser of the other version does with a file is untested). Check the content with <code>LogicalModel.allInstances().size()</code> in EOL (the type name the logical tests query with <code>getAllOfType("LogicalModel")</code>).</p>
+<h3 id="b7-store-and-persistence">B7. Store and persistence</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom</th>
+<th>Cause</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>store()</code> on a <code>FHIR</code> model returns <code>false</code> and nothing is written</td>
+<td>No source, or an exception that was discarded. Try <code>store(location)</code> on a writable directory, and check the directory exists or can be created (<code>mkdirs</code>).</td>
+</tr>
+<tr class="even">
+<td>After <code>store()</code> into the same directory, the next load has duplicates</td>
+<td>The file source writes <code>&lt;Type&gt;-&lt;id&gt;.json</code> (the loop index replaces the id for resources without one) and does not delete or rewrite the files it loaded under other names. Resources with the same type and id overwrite each other.</td>
+</tr>
+<tr class="odd">
+<td><code>store()</code> on a server source stops part-way</td>
+<td><code>FhirServerSource.storeResources</code> calls <code>update</code> for resources with an id and <code>create</code> otherwise, one by one, with no rollback; the first exception aborts the loop and <code>FhirModel.store()</code> then returns <code>false</code>.</td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code> <code>store()</code> is <code>false</code></td>
+<td>By design: not persisted. Write resources with HAPI if they must be kept.</td>
+</tr>
+<tr class="odd">
+<td><code>store()</code> on the logical driver returns <code>false</code> and some files are missing</td>
+<td>A write failed; the SEVERE log record names the file and the reason (A7).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="b8-epsilon-side-effects">B8. Epsilon-side effects</h3>
+<ul>
+<li>A datatype or backbone element made with <code>new Coding</code> or <code>createInstance</code> is not in the model until it is assigned into a resource; <code>owns</code> is <code>false</code> for it (<code>FhirModel</code> class comment).</li>
+<li><code>getElementById</code> matches the logical id only, so equal ids across resource types are ambiguous: the first resource wins. The conformance model then tries the id as a canonical url.</li>
+<li><code>FhirModel</code> is not thread-safe; use it from one thread.</li>
+</ul>
+<h2 id="part-c-how-to-get-diagnostics">Part C. How to get diagnostics</h2>
+<p><strong>There is no logging switch in the drivers.</strong> The <code>FHIR</code> driver prints <code>System.err</code> lines (the exact texts are in B3). The conformance loader and the logical driver log through <code>java.util.logging</code> (WARNING for skipped files and snapshot-less writes, SEVERE for failed writes), with the default handler, which writes to standard error; what a user sees under Equinox or the Ant runner was not checked. A search for <code>System.getProperty</code> over the main code of every bundle finds nothing: the drivers read <strong>no <code>-D</code> system properties</strong>. The only environment variable in the code is <code>FHIR_SERVER_URL</code> in <code>FhirServerIntegrationTest</code>, which skips its tests when unset. Properties that tune behaviour are the model properties in the README (<code>terminologyServer</code>, <code>useBaseSpec</code>, ...), not flags.</p>
+<p><strong>Where HAPI logs go.</strong> HAPI logs through SLF4J. The dependency bundle (<code>org.eclipse.epsilon.emc.fhir.deps</code>) ships <code>slf4j-api</code> 2.0.16 and <code>commons-logging</code> 1.3.4 and no logging backend (<code>Bundle-ClassPath</code> in its <code>MANIFEST.MF</code>, artifact list in its <code>pom.xml</code>). The integration-test bundle adds <code>slf4j-simple</code> 2.0.16, and no <code>simplelogger.properties</code> or other logging configuration file exists in the repository. What a runtime does with the HAPI log records therefore depends on the backend on its own classpath; I did not run one to see (Open questions).</p>
+<p><strong>Practical steps, cheapest first.</strong></p>
+<ol type="1">
+<li><strong>Look at the cause chain.</strong> In Java, walk <code>getCause()</code>. The tests do it with a loop (<code>ConformanceAuthoringTest.messages</code>). The most informative text is often not the outermost (see "An empty message is possible" above).</li>
+<li><strong>Check what loaded.</strong> In EOL, adapted from the conformance model's class comment: <code>StructureDefinition.all.size().println();</code>, <code>Profile.all.size().println();</code>, <code>ValueSet.all.size().println();</code>, and <code>'&lt;url&gt;'.resolve()</code> for one canonical. For a <code>FHIR</code> model: <code>Patient.allInstances().size().println();</code>. An unexpected zero sends you to B2 to B4.</li>
+<li><strong>Read stderr.</strong> Run the script so that stderr is visible. The example <code>run.sh</code> scripts start the headless Ant application with <code>-nosplash -consoleLog</code>, which prints the Eclipse log to the console (<code>examples/logical-model-from-csv/run.sh</code>, <code>examples/servicerequest-protocol-testing/README.md</code>).</li>
+<li><strong>Check the package cache.</strong> The default is <code>~/.fhir/packages</code>; each package is a directory <code>&lt;id&gt;#&lt;version&gt;/package</code>. <code>ci/populate-fhir-package-cache.sh</code> fills it from <code>ci/fhir-packages.txt</code> and honours <code>FHIR_PACKAGE_CACHE</code> (cache folder) and <code>FHIR_PACKAGE_REGISTRY</code> (default <code>https://packages.fhir.org</code>). The core packages for <code>useBaseSpec</code> are <code>hl7.fhir.r4.core#4.0.1</code> and <code>hl7.fhir.r5.core#5.0.0</code>.</li>
+<li><strong>Check the configuration in the dialog.</strong> The Eclipse dialogs show the problems of A1 live; their rules are the quickest list of what each property accepts.</li>
+<li><strong>Reproduce with a test.</strong> The model classes work outside OSGi on a plain classpath (the conformance and logical bundles' unit tests do); the headless tests that need Equinox are in <code>tests/org.eclipse.epsilon.emc.fhir.osgi</code>. Use the matching test of the table as the pattern.</li>
+<li><strong>Inspect the chain from Java.</strong> <code>FhirConformanceModel.getValidationSupport()</code> returns the HAPI <code>ValidationSupportChain</code> that snapshots, expansion, validation and FHIRPath run on (it builds the chain if that has not happened yet).</li>
+</ol>
+<p><code>-D</code> options that appear elsewhere in the repository are not driver options: <code>-Dmaven.repo.local</code> (<code>.gitlab-ci.yml</code>), <code>-Dfhir.ui.includes</code> and <code>-Dfhir.screenshot.dir</code> (the dialog screenshot generator, <code>bundles/org.eclipse.epsilon.emc.fhir.doc/README.md</code>), and the <code>-Dprop=value</code> that <code>examples/logical-model-from-csv/run.sh</code> passes to the Ant build file as Ant properties.</p>
+<h2 id="messages-i-could-not-locate">Messages I could not locate</h2>
+<ul>
+<li><strong>HAPI and Epsilon messages</strong> are not catalogued, because they are not in this code: the snapshot generator's and validator's messages arrive inside <code>Cannot generate a snapshot for ...: &lt;message&gt;</code>, <code>Validation failed: &lt;message&gt;</code> and the <code>Issue</code> list; <code>HAPI-2200</code> and the <code>icu4j</code> error are mentioned only in code comments.</li>
+<li><strong>A message for <code>fhirVersion</code> in the core and logical drivers</strong>: none exists; an unsupported value is accepted (B1).</li>
+<li><strong>A message for a <code>FHIR</code> model with no source</strong>: none exists (B1).</li>
+<li><strong>A message for a skipped conformance file</strong>: none exists (B3).</li>
+<li><strong>Messages of <code>FshSerializer</code></strong>: it throws no exception of its own; I found only <code>IOException</code>s propagated from file writing.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>Does clearing a snapshot by hand (for example <code>sd.snapshot = null</code> in EOL) make <code>snapshot()</code> regenerate it? The code suggests so (<code>hasSnapshot</code> needs a non-empty element list) but no test exercises it.</li>
+<li>What does a runtime with only <code>slf4j-api</code> on the classpath print for HAPI log records? Not run.</li>
+<li><code>FhirConformanceEngineTest.validatorMessageFormattingNeedsIcu4j</code> proves <code>icu4j</code> is on the plain classpath; its own comment says the OSGi <code>Bundle-ClassPath</code> entry was reviewed by reading, and <code>ConformanceOsgiSmokeTest</code> exists for the Equinox side, which I did not read for this page.</li>
+<li>Epsilon's message wording could differ between Epsilon builds; only 2.9.0-SNAPSHOT and <code>2.9.0.202605151314</code> were consulted, and only for the two-argument <code>EolRuntimeException</code> behaviour.</li>
+<li>The unchecked exceptions that reach a script (for example <code>IllegalArgumentException</code> from authoring) are shown there as <code>EolRuntimeException</code> in the tests, but I did not trace every path to see whether the outer message or only the cause carries the text.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/validation-and-terminology.html">Validation and terminology</a>: the chain, snapshots, expansion and the exceptions of A4 and A5 in context.</li>
+<li><a href="../foundations/conformance-operations.html">Conformance operations</a>: the operations whose errors A4 and A6 list.</li>
+<li><a href="../views/process-view.html">Process view</a>: what is computed lazily, and so where an error first appears.</li>
+<li><a href="../views/logical-view.html">Logical view</a>: the classes named in the tables.</li>
+<li><a href="../philosophy/design-principles.html">Design principles</a>: "fail loudly, with names", the rule behind most messages in A2 and A4.</li>
+<li><span class="repo">README</span> (<code>README.md</code>): configuration tables and the headless preamble.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/troubleshooting.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

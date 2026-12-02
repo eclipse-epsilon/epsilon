@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Logical view - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="logical-view">Logical view</h1>
+<p>fhir-emc is a family of OSGi bundles. A small core bundle (<code>org.eclipse.epsilon.emc.fhir</code>) exposes FHIR resources to Epsilon as live HAPI objects; a conformance bundle builds on it to treat StructureDefinitions, ValueSets and similar artefacts as a model with snapshot, terminology, validation and authoring operations; a logical-model bundle specialises the conformance model for <code>kind=logical</code> definitions; and a bundle of vendored jars supplies HAPI to all of them. This page lists the bundles, what each one is responsible for, the main classes inside them, and how they depend on each other. It describes the code on the branch that implements <code>logical-definition-fold-in</code> (the conformance driver on HAPI, and the logical driver folded onto it).</p>
+<h2 id="why-the-split-looks-like-this">Why the split looks like this</h2>
+<p>Two decisions shape the structure.</p>
+<ol type="1">
+<li>HAPI is vendored into one bundle (<code>deps</code>). Inside OSGi, HAPI's jars and their transitive dependencies must come from somewhere Equinox can resolve; one bundle with a <code>Bundle-ClassPath</code> of embedded jars (HAPI 8.0.0 per <code>bundles/org.eclipse.epsilon.emc.fhir.deps/pom.xml</code>) keeps that out of every other bundle's manifest.</li>
+<li>The conformance driver reuses the core driver by composition, not inheritance. <code>openspec/changes/conformance-on-hapi/design.md</code> (D1) records the reason: <code>FhirModel</code> is source-oriented (file or server, resource-type filter) and its <code>createInstance</code> and <code>store</code> semantics are wrong for conformance resources, so <code>FhirConformanceModel</code> extends Epsilon's <code>Model</code> directly and delegates type resolution and property access to the core classes. That keeps property access identical between the two drivers.</li>
+</ol>
+<h2 id="bundle-dependencies">Bundle dependencies</h2>
+<p><img src="../images/diagrams/bundle-dependencies.svg" alt="Component diagram of the fhir-emc bundles and their Require-Bundle edges" /></p>
+<p><em>Require-Bundle edges between the fhir-emc bundles, the test bundles and a few external bundles; <code>eol.engine</code> and <code>core.runtime</code> are omitted for readability.</em></p>
+<p>Read from the <code>MANIFEST.MF</code> files:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Bundle</th>
+<th>Requires (internal)</th>
+<th>Notable external requires</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>emc.fhir.deps</code></td>
+<td>none</td>
+<td>embeds HAPI and HL7 jars in <code>Bundle-ClassPath</code></td>
+</tr>
+<tr class="even">
+<td><code>emc.fhir</code></td>
+<td><code>deps</code></td>
+<td><code>eol.engine</code>, <code>core.runtime</code></td>
+</tr>
+<tr class="odd">
+<td><code>emc.fhir.conformance</code></td>
+<td><code>emc.fhir</code>, <code>deps</code></td>
+<td><code>eol.engine</code>, <code>core.runtime</code>, <code>evl.engine</code> (optional)</td>
+</tr>
+<tr class="even">
+<td><code>emc.fhir.logical</code></td>
+<td><code>emc.fhir</code>, <code>emc.fhir.conformance</code>, <code>deps</code></td>
+<td><code>eol.engine</code>, <code>core.runtime</code></td>
+</tr>
+<tr class="odd">
+<td><code>emc.fhir.dt</code></td>
+<td><code>emc.fhir</code>, <code>emc.fhir.conformance</code>, <code>emc.fhir.logical</code></td>
+<td><code>eol.engine</code>, <code>common.dt</code>, <code>core.runtime</code>, <code>core.resources</code>, <code>jface</code>, <code>swt</code>, <code>ui</code></td>
+</tr>
+<tr class="even">
+<td><code>emc.fhir.doc</code></td>
+<td>none</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>The logical bundle builds on the conformance bundle: <code>FhirLogicalModelDriver</code> extends <code>FhirConformanceModel</code>. The Ecore metamodel bundle it used to require was deleted by <code>openspec/changes/logical-definition-fold-in</code>.</p>
+<h2 id="bundles-in-detail">Bundles in detail</h2>
+<h3 id="orgeclipseepsilonemcfhirdeps"><code>org.eclipse.epsilon.emc.fhir.deps</code></h3>
+<p>Holds the HAPI FHIR and HL7 core libraries (structures for R4 and R5, client, validation, converter, caching, the <code>org.hl7.fhir.*</code> jars and their dependencies) and exports their packages. It has no Java sources of its own; the jars are copied into <code>lib/</code> by the Maven dependency plugin at build time.</p>
+<h3 id="orgeclipseepsilonemcfhir-core-driver"><code>org.eclipse.epsilon.emc.fhir</code> (core driver)</h3>
+<p>Responsibility: load FHIR resources into HAPI objects and make them look like an Epsilon model, for R4 or R5.</p>
+<ul>
+<li><code>FhirModel</code> extends Epsilon's <code>Model</code>. Properties: <code>fhirVersion</code>, <code>sourceType</code> (<code>file</code> or <code>server</code>), <code>directory</code>, <code>serverUrl</code>, <code>resourceTypes</code>.</li>
+<li><code>source.FhirResourceSource</code> is the strategy interface (<code>loadResources</code>, <code>storeResources</code>); <code>FhirFileSource</code> reads JSON/XML files, <code>FhirServerSource</code> uses HAPI's <code>IGenericClient</code> against a REST server.</li>
+<li><code>FhirTypeResolver</code> maps HAPI resource and datatype names onto Epsilon types.</li>
+<li><code>FhirPropertyGetter</code> and <code>FhirPropertySetter</code> implement EOL property access over HAPI objects; the getter returns repeating properties as lists and otherwise goes through <code>FhirTerser</code>.</li>
+<li><code>FhirModelLoadTask</code> is a static <code>createModel(name, properties)</code> helper for Java callers. The Ant <code>epsilon.loadModel</code> task does not call it; it instantiates the class registered in the <code>dt</code> bundle (see <a href="../foundations/ant-and-headless.html">Ant and headless</a>).</li>
+<li><code>FhirOperationContributors</code> is a headless fallback (an Epsilon tool) that registers the operation contributors found at the <code>org.eclipse.epsilon.common.dt.operationContributor</code> extension point on a running EOL context. See its Javadoc for the Epsilon version range where it matters.</li>
+<li><code>Activator</code> is an empty <code>BundleActivator</code>.</li>
+</ul>
+<p>Model type <code>FHIR</code> is registered in <code>plugin.xml</code>.</p>
+<h3 id="orgeclipseepsilonemcfhirconformance"><code>org.eclipse.epsilon.emc.fhir.conformance</code></h3>
+<p>Responsibility: a model of conformance artefacts (StructureDefinition, ValueSet, CodeSystem, ConceptMap, CapabilityStatement, SearchParameter, OperationDefinition, ImplementationGuide) held as live HAPI objects, with snapshot generation, offline terminology, validation, FHIRPath and authoring. Model type <code>FHIRConformance</code>.</p>
+<p>The next section covers its classes. Its tests live in <code>src-test/</code> inside the bundle and run under plain Maven Surefire, with the JUnit packages imported optionally.</p>
+<h3 id="orgeclipseepsilonemcfhirlogical"><code>org.eclipse.epsilon.emc.fhir.logical</code></h3>
+<p>Responsibility: FHIR logical models as live HAPI objects (<code>StructureDefinition</code> with <code>kind=logical</code>), usable as ETL targets and serialisable to FHIR JSON and FSH. It is a thin specialisation of the conformance model; there is no metamodel and no EMF.</p>
+<ul>
+<li><code>FhirLogicalModelDriver</code> extends <code>FhirConformanceModel</code>. Properties: <code>logicalModelDirectory</code>, <code>fhirVersion</code>, <code>readOnLoad</code>, and the inherited <code>packageId</code> and <code>packageVersion</code>. It configures the conformance machinery (a loader filter on <code>kind=logical</code>, defaults for new definitions, the type aliases <code>LogicalModel</code> and <code>ElementNode</code>, the computed <code>rootElements</code>) and implements <code>store()</code> and <code>storeFsh(directory)</code>.</li>
+<li><code>LogicalModelAuthoring</code> is the operation contributor: <code>createLogicalModel</code>, <code>addRoot</code>, <code>addChild</code>, <code>addBackbone</code>, <code>declareMappingIdentity</code>, <code>isBackbone</code> and <code>storeFsh</code>. <code>bindTo</code>, <code>addMapping</code> and <code>addElement</code> are the conformance bundle's <code>ConformanceAuthoring</code>, registered next to it.</li>
+<li><code>NoteExtensions</code> provides the virtual properties <code>considerations</code> (alias <code>comment</code>), <code>purpose</code> and <code>misuse</code> over the <code>note-*</code> extensions.</li>
+<li><code>FshSerializer</code> produces FSH text from a logical <code>StructureDefinition</code>; <code>FshExportCli</code> is a plain-JVM entry point for build pipelines.</li>
+<li><code>FhirLogicalModelLoadTask</code> is a static <code>createModel(name, properties)</code> helper for Java callers; the Ant task does not call it.</li>
+</ul>
+<p>The old Ecore-based driver, its metamodel bundle and the <code>PathComputationAdapter</code> were removed; <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a> translates scripts.</p>
+<h3 id="orgeclipseepsilonemcfhirdt"><code>org.eclipse.epsilon.emc.fhir.dt</code></h3>
+<p>The Eclipse tooling. Its <code>plugin.xml</code> registers the three model types (<code>FHIR</code>, <code>FHIRConformance</code>, <code>FHIRLogicalModel</code>) at <code>org.eclipse.epsilon.common.dt.modelType</code>, which the launch-configuration picker and the <code>epsilon.loadModel type=</code> lookup use, and the package <code>dt</code> holds one configuration dialog per type (<code>FhirModelConfigurationDialog</code>, <code>ConformanceModelConfigurationDialog</code>, <code>LogicalModelConfigurationDialog</code>) with <code>DialogSupport</code>. The package <code>dt.settings</code> holds a plain settings class per type (<code>FhirModelSettings</code>, <code>ConformanceModelSettings</code>, <code>LogicalModelSettings</code>) that owns the property keys, defaults and validation, so they are testable without a display. The dialogs are described in <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>.</p>
+<h3 id="orgeclipseepsilonemcfhirdoc"><code>org.eclipse.epsilon.emc.fhir.doc</code></h3>
+<p>Eclipse help content: the HTML pages generated from <code>docs/</code> (with <code>toc.xml</code>), the hand-written dialog pages and the F1 contexts, and generated redirects from the earlier page names. No Java code. See the bundle's <code>README.md</code> for how the pages and the dialog screenshots are regenerated.</p>
+<h3 id="test-bundles">Test bundles</h3>
+<ul>
+<li><code>bundles/org.eclipse.epsilon.emc.fhir.test</code> is a fragment whose host is <code>org.eclipse.epsilon.emc.fhir</code>. It holds the core driver's JUnit tests (<code>FhirModelTest</code>, <code>FhirPropertyTest</code>, <code>FhirTypeResolverTest</code>, <code>FhirValidationTest</code>, <code>FhirServerIntegrationTest</code>) and logical-model fixtures, and runs under Tycho Surefire.</li>
+<li><code>tests/org.eclipse.epsilon.emc.fhir.it</code> is an integration-test bundle (Testcontainers; class <code>FhirServerContainerIT</code>).</li>
+<li><code>tests/org.eclipse.epsilon.emc.fhir.osgi</code> tests the drivers inside Equinox and through Ant, requiring <code>emc.fhir</code>, <code>conformance</code>, <code>deps</code>, <code>eol.engine</code>, <code>org.eclipse.epsilon.workflow</code>, <code>org.eclipse.ant.core</code> and <code>org.apache.ant</code>.</li>
+<li>The logical bundle's tests live in its own <code>src-test/</code>, like the conformance bundle's.</li>
+</ul>
+<h2 id="the-conformance-bundle">The conformance bundle</h2>
+<p><img src="../images/diagrams/conformance-classes.svg" alt="Class diagram of the key types of the conformance bundle" /></p>
+<p><em>The key types of <code>org.eclipse.epsilon.emc.fhir.conformance</code> with a selection of their real members, and <code>FhirLogicalModelDriver</code> of the logical bundle with the protected hooks it overrides.</em></p>
+<h3 id="the-model">The model</h3>
+<p><code>FhirConformanceModel</code> is the entry point. Its properties (constants <code>PROPERTY_*</code> in the class) are <code>fhirVersion</code> (R4 default, or R5), <code>conformanceDirectory</code>, <code>packageFile</code>, <code>packageId</code>, <code>packageVersion</code>, <code>packageIds</code>, <code>resolveDependencies</code>, <code>useBaseSpec</code>, <code>generateSnapshots</code> and <code>terminologyServer</code>. All configured sources load into the same model. The class Javadoc describes each property.</p>
+<p>It knows the HAPI resource type names plus two aliases: <code>Profile</code> (a StructureDefinition with <code>derivation=constraint</code>) and <code>ElementDefinition</code>/<code>ElementDef</code> (the flattened snapshot elements, or differential elements if there is no snapshot, of all loaded StructureDefinitions). The reasoning is in <code>design.md</code> D3. Example, from <code>FhirConformanceEolTest</code>:</p>
+<pre class="eol"><code>var base = StructureDefinition.all.selectOne(s | s.getName() = &#39;Base&#39;);
+var patient = base.snapshot.element.selectOne(e | e.getId() = &#39;Patient&#39;);
+return patient.children;</code></pre>
+<p>Other public members the contributors rely on: <code>resolve(String)</code> (canonical URL index, honouring <code>|version</code>), <code>childrenOf</code>, <code>parentOf</code>, <code>definitionOf</code>, <code>owns</code>, <code>snapshot</code>, <code>expand</code>, <code>contains</code>, <code>validate</code>, <code>evaluate</code>, and <code>getValidationSupport()</code>.</p>
+<h3 id="helpers-behind-the-model">Helpers behind the model</h3>
+<ul>
+<li><code>ConformanceLoader</code> (package-private) parses directories of <code>.json</code>/<code>.xml</code>, <code>.tgz</code> packages and the FHIR package cache into HAPI objects, handing each to a sink. Loading fails with <code>EolModelLoadingException</code> naming the culprit.</li>
+<li><code>ConformanceElements</code> derives the element tree from the flat HAPI element lists, using element ids (falling back to paths and slice names). It re-derives the tree when the live list no longer matches, so edits through HAPI are seen.</li>
+<li><code>FhirConformancePropertyGetter</code> extends the core getter with the computed <code>children</code> and <code>parent</code> properties on elements, and reads unset boolean primitives as <code>false</code> so predicates like <code>select(e | e.mustSupport)</code> work.</li>
+<li><code>FhirConformancePropertySetter</code> extends the core setter and calls <code>model.changed()</code> afterwards, so derived indexes are not stale.</li>
+<li><code>ConformanceModels.unwrap</code> resolves a <code>ModelReference</code> to the model behind it; Ant tasks put references, not models, in the repository.</li>
+<li><code>BundleClassLoaderScope</code> sets the thread context class loader to the HAPI bundle's loader around HAPI calls, because HAPI finds some implementations with <code>ServiceLoader</code> (the Javadoc names the "HAPI-2200: No Cache Service Providers found" failure).</li>
+</ul>
+<h3 id="the-engine-and-the-validation-support-chain">The engine and the validation-support chain</h3>
+<p><code>ConformanceEngine</code> (package-private, one per model) owns everything that needs HAPI's <code>ValidationSupportChain</code>. The chain is built on first use, not at load, and rebuilt when the model's resources change (a generation counter). The layers, from <code>ConformanceEngine.chain(...)</code>, in order:</p>
+<ol type="1">
+<li><code>PrePopulatedValidationSupport</code> holding the model's resources (StructureDefinitions without a snapshot are served as copies, so the validator cannot snapshot an authored differential in place).</li>
+<li>The base specification, a <code>PrePopulatedValidationSupport</code> read from the FHIR package cache (<code>hl7.fhir.r4.core</code> or <code>hl7.fhir.r5.core</code>), when <code>useBaseSpec</code> is true and a core package is not already loaded. It is kept across chain rebuilds.</li>
+<li><code>SnapshotGeneratingValidationSupport</code>.</li>
+<li><code>RemoteTerminologyServiceValidationSupport</code>, only if <code>terminologyServer</code> is set.</li>
+<li><code>InMemoryTerminologyServerValidationSupport</code>.</li>
+<li><code>CommonCodeSystemsTerminologyService</code>.</li>
+</ol>
+<p>Nothing touches the network unless a terminology server is configured. The decisions are in <code>conformance-on-hapi/design.md</code> D5 and D6 (note that the design overview says the chain is "assembled at load"; the code builds it lazily, as the design's Risks section ("build lazily on first validation/snapshot, not at load") and the engine Javadoc say). A value set that cannot be expanded offline raises <code>NotExpandableException</code> (a <code>ConformanceEngineException</code>) naming the missing canonical URL.</p>
+<h3 id="operation-contributors">Operation contributors</h3>
+<p>Four <code>OperationContributor</code> subclasses expose the model's behaviour as EOL operations. Each can be constructed for one model or, with the no-argument constructor, looks models up in the running module's repository.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Class</th>
+<th>Applies to</th>
+<th>Operations</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ConformanceOperationContributor</code></td>
+<td>ElementDefinitions, canonical values, strings</td>
+<td><code>getChildren()</code>, <code>getParent()</code>, <code>resolve()</code></td>
+</tr>
+<tr class="even">
+<td><code>ConformanceEngineContributor</code></td>
+<td>StructureDefinition, ValueSet (R4 and R5)</td>
+<td><code>snapshot()</code>, <code>expand()</code>, <code>contains(system, code)</code></td>
+</tr>
+<tr class="odd">
+<td><code>ConformanceValidationContributor</code></td>
+<td>any resource or non-primitive element</td>
+<td><code>validate()</code>, <code>validate(profileUrl)</code>, <code>evaluate(fhirpath)</code></td>
+</tr>
+<tr class="even">
+<td><code>ConformanceAuthoring</code></td>
+<td>strings, resources, elements</td>
+<td><code>createProfile</code>, <code>createValueSet</code>, <code>include</code>, <code>addElement</code>, <code>constrain</code>, <code>bindTo</code>, <code>addSlice</code>, <code>sliceBy</code>, <code>addMapping</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>validate</code> returns <code>Issue</code> records (<code>severity</code>, <code>code</code>, <code>message</code>, <code>location</code>, <code>expression</code>, <code>key</code>). An authoring and querying round trip from <code>ConformanceAuthoringTest</code>:</p>
+<pre class="eol"><code>var p = &#39;http://example.org/StructureDefinition/P&#39;.createProfile(&#39;http://hl7.org/fhir/StructureDefinition/Patient&#39;);
+var name = p.addElement(&#39;Patient.name&#39;);
+name.constrain(1, &#39;*&#39;);
+name.addElement(&#39;family&#39;).constrain(1, 1);
+return p.validate().select(i | i.severity = &#39;error&#39;).size();</code></pre>
+<p>(The first four lines are taken from that test; the last line combines the documented <code>validate()</code> idiom from <code>ConformanceValidationContributor</code>'s Javadoc.)</p>
+<p><code>ConformanceAuthoring</code> does not touch HAPI types directly. <code>SdAccess</code> is a package-private interface with <code>R4SdAccess</code> and <code>R5SdAccess</code> implementations (chosen by <code>SdAccess.forContext</code> or <code>forObject</code>) that create and fill the version-specific HAPI objects; where an element goes and what its id is are decided once, in <code>ConformanceAuthoring</code>. Design reference: D8 of <code>conformance-on-hapi</code> and D4 of <code>logical-definition-fold-in</code>.</p>
+<h3 id="registration">Registration</h3>
+<p>The driver bundle's <code>plugin.xml</code> registers the model type at <code>org.eclipse.epsilon.eol.modelTypes</code>; the <code>org.eclipse.epsilon.common.dt.modelType</code> registration (launch-configuration picker and the <code>epsilon.loadModel type=</code> lookup) lives in <code>org.eclipse.epsilon.emc.fhir.dt</code>, next to its dialog. All four contributors are registered at <code>org.eclipse.epsilon.common.dt.operationContributor</code>. <code>FhirConformanceModelLoadTask.createModel</code> is a Java helper, not the Ant factory; see <a href="../foundations/ant-and-headless.html">Ant and headless</a>.</p>
+<h3 id="exceptions">Exceptions</h3>
+<p><code>ConformanceEngineException</code> (unchecked) signals a snapshot or terminology operation that cannot be answered; <code>NotExpandableException</code> adds <code>getMissing()</code>, the canonical URL of the missing CodeSystem or ValueSet, which is null when the failure has no single missing resource.</p>
+<h2 id="where-things-are-decided">Where things are decided</h2>
+<ul>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code>: D1 (composition over <code>FhirModel</code>), D2 (HAPI version-neutral layer), D3 (type aliases), D4 (computed <code>children</code>/<code>parent</code>), D5/D6 (chain, offline terminology), D7 (validation surface), D8 (authoring), D9 (removal of the Ecore conformance metamodel bundle).</li>
+<li><code>openspec/changes/logical-definition-fold-in/design.md</code>: the convergence of the logical driver onto the conformance model (implemented; the change is not archived yet, and its <code>tasks.md</code> records the deviations); D7 covers headless contributor discovery and <code>FhirOperationContributors</code>.</li>
+</ul>
+<p>The earlier Ecore-based conformance metamodel bundle is deleted (D9); it appears here only as history.</p>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The design (D7) places <code>validate()</code>, <code>evaluate()</code> and <code>resolve()</code> on <code>ConformanceOperationContributor</code>. In the code, validation and FHIRPath are in <code>ConformanceValidationContributor</code> and snapshot/terminology in <code>ConformanceEngineContributor</code>. The design text was not updated; this page follows the code.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../views/context-view.html">Context view</a></li>
+<li><a href="../views/development-view.html">Development view</a></li>
+<li><a href="../views/scenario-view.html">Scenario view</a></li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code></li>
+<li><code>openspec/changes/logical-definition-fold-in/design.md</code></li>
+</ul>
+<p class="generated">Generated from <code>docs/views/logical-view.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

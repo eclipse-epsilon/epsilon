@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Context view: what surrounds fhir-emc - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="context-view-what-surrounds-fhir-emc">Context view: what surrounds fhir-emc</h1>
+<p>fhir-emc is a set of Epsilon model drivers. It sits between Epsilon scripts (EOL, EVL, ETL, EGL) and the FHIR ecosystem, and it exposes FHIR data as live HAPI FHIR objects. This page lists everything the drivers talk to, in which direction, and what needs the network. The default answer to the last question is "nothing": the drivers read local files and the local FHIR package cache, and every network path is either a property you set or a fallback that is named below. The page also states what fhir-emc does not do, so that you do not look for it here.</p>
+<p><img src="../images/diagrams/context-view.svg" alt="System context of fhir-emc: Epsilon front ends above, HAPI FHIR, local files, the package cache, optional servers, FSH output, the IDE and CI around it" /></p>
+<p><em>Figure 1. The system around fhir-emc. Solid arrows are local by default; dashed arrows cross the network or apply only on opt-in.</em></p>
+<h2 id="why-a-context-view">Why a context view</h2>
+<p>MDE users usually expect an EMC driver to be a closed box: a file goes in, a model comes out. FHIR is different, because the things a script needs to be correct (base specification, terminology, other implementation guides) live outside the file you are working on. The driver therefore has to decide, for each of those, where it looks. Making these decisions visible in one place is the purpose of this page. The decision that matters most is recorded as D6 in <span class="repo"><code>openspec/changes/conformance-on-hapi/design.md</code></span>: terminology is offline by default and remote only by opt-in, so that tests are deterministic and CI needs no network for conformance.</p>
+<h2 id="what-fhir-emc-is">What fhir-emc is</h2>
+<p>The repository ships three model types, each registered with Epsilon by a bundle <code>plugin.xml</code>:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Model type</th>
+<th>Bundle</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code></td>
+<td><code>org.eclipse.epsilon.emc.fhir</code></td>
+<td>runtime resources (Patient, Observation, ...) as HAPI objects</td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code></td>
+<td><code>org.eclipse.epsilon.emc.fhir.conformance</code></td>
+<td>StructureDefinition, ValueSet, CodeSystem, ConceptMap, CapabilityStatement, SearchParameter, OperationDefinition, ImplementationGuide as HAPI objects</td>
+</tr>
+<tr class="odd">
+<td><code>FHIRLogicalModel</code></td>
+<td><code>org.eclipse.epsilon.emc.fhir.logical</code></td>
+<td>logical models as <code>StructureDefinition</code>s with <code>kind=logical</code>, as HAPI objects on the conformance machinery</td>
+</tr>
+</tbody>
+</table>
+<p>Neither driver has an Ecore metamodel any more; the old ones are history (see the migration section of the <span class="repo">README</span> (<code>README.md</code>) for the conformance driver and <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a> for the logical one). The logical-model driver was folded onto the conformance machinery by the change <code>logical-definition-fold-in</code> (<span class="repo">proposal</span> (<code>openspec/changes/logical-definition-fold-in/proposal.md</code>)).</p>
+<p>Besides the drivers, the bundles contribute operations to EOL (<code>validate()</code>, <code>evaluate()</code>, <code>snapshot()</code>, <code>expand()</code>, <code>resolve()</code>, the authoring operations). How those operations reach a script depends on the front end, see below.</p>
+<h2 id="external-interfaces">External interfaces</h2>
+<h3 id="epsilon-languages-and-the-emc-api-inbound">Epsilon languages and the EMC API (inbound)</h3>
+<p>Direction: Epsilon calls fhir-emc. A driver is an Epsilon <code>Model</code> subclass. Scripts in EOL, EVL, ETL and EGL reach FHIR data through the normal EMC calls (<code>allInstances()</code>, property access, <code>create</code>). For the HAPI-backed drivers a script sees HAPI objects, not EObjects, which is why EMF-reflective tools (Exeed, EMF Compare) do not apply to a conformance model (README, "Migrating scripts").</p>
+<p>A module can use several drivers at once. The examples combine <code>FHIRLogicalModel</code> with Epsilon's CSV driver (<code>examples/logical-model-from-csv</code>) and <code>FHIR</code> with Flexmi/EMF models (<code>examples/au-core-patient-generation</code>, <code>examples/servicerequest-protocol-testing</code>).</p>
+<h3 id="launch-and-ant-front-ends-inbound">Launch and Ant front ends (inbound)</h3>
+<p>There are three ways to run a script against these drivers.</p>
+<ol type="1">
+<li><strong>Eclipse launch configurations</strong> (interactive). Epsilon's launch path reads the extension point <code>org.eclipse.epsilon.common.dt.operationContributor</code>, so the contributed operations are available without any preamble.</li>
+<li><strong>Headless Ant tasks</strong> (<code>epsilon.loadModel</code>, <code>epsilon.eol</code>, <code>epsilon.evl</code>, <code>epsilon.etl</code>, <code>epsilon.egl</code>, <code>epsilon.storeModel</code>, <code>epsilon.disposeModels</code>). The task <code>epsilon.loadModel type="FHIR"</code> finds the driver through the extension point <code>org.eclipse.epsilon.common.dt.modelType</code>, which is why the <code>dt</code> bundle registers that point (comments in the <code>plugin.xml</code> files). Plain system <code>ant</code> does not know these tasks. The examples run through Eclipse's headless Ant application, <code>eclipse -application org.eclipse.ant.core.antRunner -buildfile build.xml</code> (<code>examples/logical-model-from-csv/run.sh</code>).</li>
+<li><strong>Plain JVM</strong>. <code>FshExportCli</code> is a <code>main</code> method that loads a logical model directory and writes FSH, without OSGi. Its Javadoc explains why it exists: a plain JVM has no extension registry, so it avoids the operation-contributor problem entirely. The Java API (<code>new FhirModel()</code>, <code>setSourceType</code>, <code>load()</code>, as in the README) also works without a launch front end.</li>
+</ol>
+<p>The operation-contributor point has one version dependency. On Epsilon builds from 2.9.0.202610022019 on, headless Ant tasks discover the contributors. On earlier builds a script must start with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code>. Both statements are from the README and the Javadoc of <code>FhirOperationContributors</code>; the class is meant to be deleted once every supported Epsilon version discovers contributors itself.</p>
+<p>A minimal Ant use, from the README:</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;FHIR&quot; type=&quot;FHIR&quot;&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;sourceType&quot; value=&quot;file&quot;/&gt;
+    &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/resources&quot;/&gt;
+&lt;/epsilon.loadModel&gt;
+&lt;epsilon.eol&gt;&lt;![CDATA[ Patient.allInstances().size().println(); ]]&gt;&lt;model ref=&quot;FHIR&quot;/&gt;&lt;/epsilon.eol&gt;</code></pre>
+<h3 id="eclipse-ide-inbound-small">Eclipse IDE (inbound, small)</h3>
+<p>What exists, verified in the repository:</p>
+<ul>
+<li>The model types are registered with the Epsilon development-tools extension point <code>org.eclipse.epsilon.common.dt.modelType</code> with the labels "FHIR", "FHIR Conformance" and "FHIR Logical Model" and <code>stable="true"</code>. This is the registration Epsilon's tooling uses to know a model type by name.</li>
+<li><code>org.eclipse.epsilon.emc.fhir.doc</code> registers a help table of contents (<code>toc.xml</code>, generated from these Markdown pages) through <code>org.eclipse.help.toc</code>, shown under Help &gt; Help Contents, and the F1 contexts of the three configuration dialogs (<code>contexts.xml</code>).</li>
+<li>The feature is installed from the P2 update site into Eclipse 2026-03 or later (README).</li>
+</ul>
+<p>The bundle <code>org.eclipse.epsilon.emc.fhir.dt</code> ("Eclipse UI" in the README) holds the model-type registrations and one configuration dialog per model type, with their settings classes (see <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>). What does not exist: a wizard, an editor or a preference page. There is no FHIR-specific UI beyond the dialogs and the help.</p>
+<p>The help pages are generated from these Markdown pages, so they follow them.</p>
+<h3 id="hapi-fhir-outbound-library-in-process">HAPI FHIR (outbound library, in-process)</h3>
+<p>HAPI is not a service. It is a set of libraries embedded in the bundle <code>org.eclipse.epsilon.emc.fhir.deps</code> (HAPI FHIR 8.0.0; the <code>org.hl7.fhir.*</code> core libraries at 6.4.0, per <code>deps/pom.xml</code>). It supplies the parsers, <code>FhirContext</code>, <code>FhirTerser</code>, the validator, snapshot generation (<code>SnapshotGeneratingValidationSupport</code>) and FHIRPath. Because fhir-emc hands HAPI objects straight to scripts, a script can call any HAPI getter. The consequence for contributors is that HAPI upgrades are driver upgrades.</p>
+<p>One thing HAPI would normally do, and fhir-emc deliberately does not use: <code>DefaultProfileValidationSupport</code> reads the core specification from <code>hapi-fhir-validation-resources</code> jars, which are not vendored. The base specification comes from the package cache instead (decision D5 in the design file above).</p>
+<h3 id="local-files-inbound-and-outbound">Local files (inbound and outbound)</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Driver</th>
+<th>Reads</th>
+<th>Writes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code></td>
+<td><code>.json</code>/<code>.xml</code> resource files in <code>directory</code></td>
+<td><code>store()</code> / <code>store(location)</code> through <code>FhirFileSource</code></td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code></td>
+<td><code>conformanceDirectory</code> (<code>.json</code>/<code>.xml</code>), <code>packageFile</code> (<code>.tgz</code>)</td>
+<td>nothing: <code>store()</code> returns <code>false</code></td>
+</tr>
+<tr class="odd">
+<td><code>FHIRLogicalModel</code></td>
+<td><code>logicalModelDirectory</code></td>
+<td>StructureDefinition JSON via <code>store()</code>; FSH text via <code>storeFsh(directory)</code></td>
+</tr>
+</tbody>
+</table>
+<p>The conformance loader fails loudly on an unreadable source or unparsable resource file and ignores files without a <code>resourceType</code> such as <code>package.json</code> (Javadoc of <code>ConformanceLoader</code>).</p>
+<h3 id="local-fhir-package-cache-inbound-local">Local FHIR package cache (inbound, local)</h3>
+<p>The cache is the directory <code>~/.fhir/packages</code> in the layout <code>&lt;id&gt;#&lt;version&gt;/package/...</code>, managed by HAPI's <code>FilesystemPackageCacheManager</code>. It is used in two ways, and the difference matters for the network question.</p>
+<ul>
+<li><strong>Base specification</strong> (<code>useBaseSpec=true</code>, the default). The core package (<code>hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code>) is read with <code>loadPackageFromCacheOnly</code>. If it is missing the model fails with a message naming the package and telling you to add it to the cache or set <code>useBaseSpec=false</code> (<code>ConformanceEngine.baseSpec()</code>). It never downloads.</li>
+<li><strong>Packages you ask for</strong> (<code>packageId</code>/<code>packageVersion</code>, <code>packageIds</code>, and dependencies with <code>resolveDependencies=true</code>). These go through <code>cacheManager().loadPackage(...)</code>. The Javadoc of <code>ConformanceLoader.loadPackage</code> states that a package that is not cached is fetched from the package registry by the cache manager. So this is the main place where a load can reach the network without a property telling it to. The dependencies of a <code>.tgz</code> loaded with <code>packageFile</code> and <code>resolveDependencies=true</code> take the same path (<code>ConformanceLoader.loadNpmPackage</code>), so they can also be downloaded. If you need strictly offline behaviour, pre-populate the cache, or load with <code>conformanceDirectory</code>, or with <code>packageFile</code> and <code>resolveDependencies=false</code>. Whether the cache manager falls back to a different registry when the default is unreachable is unverified.</li>
+</ul>
+<h3 id="fhir-servers-outbound-opt-in">FHIR servers (outbound, opt-in)</h3>
+<p>Only the <code>FHIR</code> driver talks to a FHIR REST server, and only with <code>sourceType=server</code> and a <code>serverUrl</code>. <code>FhirServerSource</code> searches each configured resource type on load (default <code>Patient,Observation</code> when none are given) and, when the model is stored, creates resources without an id and updates those with one. A search that fails prints a message to <code>System.err</code> and continues with the next type rather than failing the load (source of <code>FhirServerSource.loadResources</code>). Treat that as a behaviour to know about: a mistyped URL can look like an empty model.</p>
+<p>The conformance driver does not read from or write to a FHIR server; "writing resources back to a server" is listed as a non-goal in <code>conformance-on-hapi/design.md</code>.</p>
+<h3 id="terminology-servers-outbound-opt-in">Terminology servers (outbound, opt-in)</h3>
+<p>The property <code>terminologyServer=&lt;url&gt;</code> on a <code>FHIRConformance</code> model inserts HAPI's <code>RemoteTerminologyServiceValidationSupport</code> into the validation chain, ahead of the in-memory layer. Unset (the default), terminology is answered from the loaded CodeSystems and ValueSets only (<code>InMemoryTerminologyServerValidationSupport</code> and <code>CommonCodeSystemsTerminologyService</code>), and a value set that needs a code system which is not loaded gives an explicit "not expandable" error instead of an empty set. Validation of a binding that cannot be checked offline reports an issue below error severity rather than success (design D6).</p>
+<p>The chain is built on first use (validation, snapshot, expansion), not at load, so the server is first contacted, if at all, at the first such call, not at load. Tests cover the property with local stub servers (<code>FhirConformanceEngineTest</code>, and <code>AntModelTypeTest</code> under Ant), which is how the claim "no network unless set" is exercised without a real server.</p>
+<h3 id="fsh-tooling-outbound-files-only">FSH tooling (outbound, files only)</h3>
+<p>fhir-emc produces FSH (FHIR Shorthand) text from a logical model, in two ways: <code>FshSerializer</code> / <code>storeFsh</code>, and an EGL template (<code>examples/logical-model-from-csv/logical-model-to-fsh.egl</code>). Nothing in the repository runs SUSHI or any other FSH compiler; the example README says only that the FSH is "for SUSHI-based IG projects". The hand-over is a directory of <code>.fsh</code> files. FSH is not read back.</p>
+<h3 id="ci-surrounding-the-build-not-the-runtime">CI (surrounding the build, not the runtime)</h3>
+<p>CI is relevant to the context because it is the only place where the whole network picture is exercised. <code>.gitlab-ci.yml</code> defines these jobs:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Job</th>
+<th>What it does</th>
+<th>Network</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>build</code></td>
+<td><code>mvn clean compile</code></td>
+<td>Maven repositories</td>
+</tr>
+<tr class="even">
+<td><code>unit-test</code></td>
+<td>runs <code>ci/populate-fhir-package-cache.sh</code>, then unit tests of the <code>logical</code> and <code>conformance</code> bundles</td>
+<td>downloads the packages in <code>ci/fhir-packages.txt</code> from <code>https://packages.fhir.org</code> (override with <code>FHIR_PACKAGE_REGISTRY</code>) into <code>~/.fhir/packages</code> (override with <code>FHIR_PACKAGE_CACHE</code>); tests themselves then read the cache</td>
+</tr>
+<tr class="odd">
+<td><code>osgi-test</code></td>
+<td>same cache population, then tests inside Equinox, including Ant tasks through the headless Ant runner</td>
+<td>as above</td>
+</tr>
+<tr class="even">
+<td><code>test</code></td>
+<td>Testcontainers integration tests and the full build; <code>allow_failure: true</code></td>
+<td>Docker-in-Docker, a HAPI FHIR server container</td>
+</tr>
+<tr class="odd">
+<td><code>deploy-p2</code></td>
+<td>on <code>main</code> and tags, publishes the P2 site zip to the GitLab generic package registry</td>
+<td>GitLab</td>
+</tr>
+</tbody>
+</table>
+<p>The unit and OSGi jobs are strict (no <code>allow_failure</code>, no Docker). That is deliberate: they prove the conformance driver works from a pre-populated cache with no server. See the comment in <code>.gitlab-ci.yml</code> and the risks section of the design file.</p>
+<h2 id="what-stays-local-by-default">What stays local by default</h2>
+<p>With default properties, no network access happens in these cases:</p>
+<ul>
+<li><code>FHIR</code> with <code>sourceType=file</code> (the default).</li>
+<li><code>FHIRConformance</code> loading from <code>conformanceDirectory</code>, or from <code>packageFile</code> without <code>resolveDependencies</code>, with the core package already in the cache.</li>
+<li><code>validate()</code>, <code>evaluate()</code>, <code>snapshot()</code>, <code>expand()</code> and <code>resolve()</code> on a conformance model without <code>terminologyServer</code>.</li>
+<li><code>FHIRLogicalModel</code> loading, <code>store()</code>, <code>storeFsh()</code>.</li>
+</ul>
+<p>Network access happens when:</p>
+<ul>
+<li>you set <code>sourceType=server</code> (FHIR server),</li>
+<li>you set <code>terminologyServer</code> (terminology server),</li>
+<li>you load a package by id that is not yet cached, or one of its dependencies, including the dependencies of a <code>packageFile</code> when <code>resolveDependencies=true</code> (package registry),</li>
+<li>you provision a runtime with <code>examples/logical-model-from-csv/setup-epsilon.sh</code> (the only such script; it downloads the Eclipse SDK, the Epsilon interim site and the fhir-emc P2 zip), or run CI.</li>
+</ul>
+<h2 id="deployment-modes">Deployment modes</h2>
+<p><img src="../images/diagrams/deployment-modes.svg" alt="Deployment modes: Eclipse IDE, headless Eclipse Ant runtime, GitLab CI job and plain JVM, with the shared package cache" /></p>
+<p><em>Figure 2. The same bundles run in an IDE, a headless Eclipse runtime, a CI job and (for the Java API and <code>FshExportCli</code>) a plain JVM.</em></p>
+<table>
+<thead>
+<tr class="header">
+<th>Mode</th>
+<th>How it starts</th>
+<th>Operation contributors</th>
+<th>Network</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Eclipse IDE</td>
+<td>launch configuration</td>
+<td>registered through <code>common.dt.operationContributor</code>, automatic</td>
+<td>as the model properties say</td>
+</tr>
+<tr class="even">
+<td>Headless Ant</td>
+<td><code>eclipse -application org.eclipse.ant.core.antRunner</code> on a provisioned runtime</td>
+<td>automatic on Epsilon 2.9.0.202610022019 and later, else the <code>FhirOperationContributors</code> preamble</td>
+<td>as the model properties say</td>
+</tr>
+<tr class="odd">
+<td>CI</td>
+<td>Maven/Tycho jobs above</td>
+<td>exercised by the in-Equinox tests</td>
+<td>package download in the setup step only</td>
+</tr>
+<tr class="even">
+<td>Plain JVM</td>
+<td><code>FshExportCli</code>, Java API</td>
+<td>not available (no extension registry); call the Java classes directly</td>
+<td>none unless a server model is used</td>
+</tr>
+</tbody>
+</table>
+<p>A headless runtime is built by P2 director from the Eclipse SDK, the Epsilon interim site and the fhir-emc site (<code>examples/logical-model-from-csv/setup-epsilon.sh</code>); the interim-site zip and the SDK are external downloads.</p>
+<h2 id="what-fhir-emc-does-not-do">What fhir-emc does not do</h2>
+<p>Each item below is either a recorded non-goal or something the code plainly does not contain.</p>
+<ul>
+<li><strong>It does not run a FHIR server or ship terminology.</strong> There is no SNOMED CT or LOINC content; value sets that need an unloaded code system are reported as not expandable (design D6).</li>
+<li><strong>It does not write conformance resources back to a server</strong>, and <code>FHIRConformance.store()</code> returns <code>false</code> (design non-goals; <code>FhirConformanceModel</code>).</li>
+<li><strong>It does not compile FSH or run SUSHI or the IG Publisher.</strong> It only emits FSH and StructureDefinition JSON.</li>
+<li><strong>It does not replace the FHIR validator.</strong> It exposes HAPI's validator through <code>validate()</code>; the results are those of HAPI's <code>FhirInstanceValidator</code> over a chain built from the loaded resources.</li>
+<li><strong>It does not provide Ecore reflection for conformance models.</strong> The objects are HAPI objects (README, migration section).</li>
+<li><strong>It does not offer an Eclipse authoring UI.</strong> The <code>dt</code> bundle is an empty shell.</li>
+<li><strong>It does not keep the old Ecore conformance metamodel or an Ecore-compatible shim</strong>, beyond the <code>Profile</code> and <code>ElementDef</code> type aliases (design non-goals and D3).</li>
+<li><strong>It does not bundle the FHIR core specification.</strong> <code>useBaseSpec</code> needs the core package in the package cache.</li>
+<li><strong>Logical-model instantiation</strong> (dynamic elements of logical types) is a separate planned change, <code>logical-model-instantiation</code>, not part of the current drivers.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li><code>plugin.xml</code> registers <code>icon="icons/fhir.png"</code> for all three model types; the file is in <code>icons/</code> of the <code>dt</code> bundle. <code>build.properties</code> includes <code>icons/</code>.</li>
+<li>Whether <code>FilesystemPackageCacheManager</code> has any registry fallback behaviour beyond the default registry when a package is not cached is unverified; the page relies on the Javadoc of <code>ConformanceLoader.loadPackage</code>.</li>
+<li>The <code>FHIRLogicalModel</code> driver reads <code>packageId</code>/<code>packageVersion</code> through the conformance loader, so what is said above about the package cache holds for it too (tested with a cached package: <code>FhirLogicalModelPropertiesTest</code>); a package that is not cached and a network fetch for it were not tried for this driver.</li>
+<li>The Maven repositories used by <code>build</code> are not listed; they are whatever the <code>pom.xml</code> and target platform (<code>https://download.eclipse.org/epsilon/interim/</code>) specify.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><span class="repo">Conformance on HAPI design</span> (<code>openspec/changes/conformance-on-hapi/design.md</code>): decisions D5 (one index, one chain), D6 (offline terminology), D7 (validation surface)</li>
+<li><span class="repo">Logical definition fold-in proposal</span> (<code>openspec/changes/logical-definition-fold-in/proposal.md</code>)</li>
+<li><span class="repo">README</span> (<code>README.md</code>): properties, validation, migration table</li>
+<li><span class="repo">CI pipeline definition</span> (<code>.gitlab-ci.yml</code>) and <span class="repo"><code>ci/fhir-packages.txt</code></span></li>
+<li><span class="repo">Diagram sources</span> (<code>docs/diagrams/context-view.puml</code>) and <span class="repo">deployment modes</span> (<code>docs/diagrams/deployment-modes.puml</code>)</li>
+</ul>
+<p class="generated">Generated from <code>docs/views/context-view.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

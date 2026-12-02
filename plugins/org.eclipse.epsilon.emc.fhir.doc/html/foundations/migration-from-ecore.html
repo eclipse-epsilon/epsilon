@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Migrating from the Ecore conformance model - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="migrating-from-the-ecore-conformance-model">Migrating from the Ecore conformance model</h1>
+<p>This page is the migration table for scripts written against the old Ecore-backed <code>FHIRConformance</code> model. That model was replaced by live HAPI objects (<code>StructureDefinition</code>, <code>ValueSet</code>, and so on); the conformance metamodel bundle and <code>FhirConformance.xcore</code> are removed. EOL, EVL, ETL and EGL scripts written against the old model need the changes below. Why the model changed is in the <a href="../philosophy/index.html">philosophy overview</a> and <a href="../philosophy/design-principles.html">design principles</a>; the operations that replace derived properties are in the <a href="../foundations/conformance-operations.html">conformance operations reference</a>, and the type names the driver serves are in <a href="../foundations/instance-driver.html">Instance driver</a> and the <a href="../foundations/configuration-reference.html">configuration reference</a>.</p>
+<p>The tables were moved here from the former Eclipse help page <code>conformance-migration.html</code>, which is retired. The type-alias and <code>derivation</code> rows were re-checked against <code>FhirConformanceModel</code> (<code>TYPE_PROFILE</code>, <code>ELEMENT_TYPES</code>, the <code>derivation=constraint</code> test) and <code>FhirConformanceHapiModelTest</code>; <code>children</code>/<code>parent</code> against <code>FhirConformancePropertyGetter</code> and <code>ConformanceOperationContributor</code>; <code>snapshot()</code>, <code>expand()</code>, <code>contains(system, code)</code> and <code>resolve()</code> against the contributor classes. The per-property HAPI getter names are HAPI's and were not re-checked individually (see Open questions).</p>
+<h2 id="types">Types</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Old</th>
+<th>New</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Profile.allInstances()</code></td>
+<td><code>Profile.allInstances()</code></td>
+<td><code>Profile</code> is now only the StructureDefinitions with <code>derivation = constraint</code>. The old type covered every StructureDefinition (1448 for AU Core with dependencies, mostly base-spec specialisations): use <code>StructureDefinition.allInstances()</code> for that.</td>
+</tr>
+<tr class="even">
+<td><code>ElementDef.allInstances()</code></td>
+<td><code>ElementDefinition.allInstances() (alias ElementDef)</code></td>
+<td>Flattened snapshot elements of all loaded StructureDefinitions (differential elements where there is no snapshot).</td>
+</tr>
+<tr class="odd">
+<td><code>ValueSet, CodeSystem, ConceptMap, CapabilityStatement, SearchParameter, OperationDefinition, ImplementationGuide</code></td>
+<td><code>same names</code></td>
+<td>Now live HAPI objects (R4 or R5, per <code>fhirVersion</code>).</td>
+</tr>
+<tr class="even">
+<td><code>TypeRef, Binding, Constraint, SlicingDef, ConceptSetComponent, ConceptRef, FilterComponent, CodeSystemConcept, ConceptMapGroup, ConceptMapping, RestResource</code></td>
+<td><code>(no type)</code></td>
+<td>Dropped without alias. Reach the values by navigation (rows below).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="navigation">Navigation</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Old (Ecore)</th>
+<th>New (HAPI)</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Profile</td>
+<td><code>profile.name / url / version / title</code></td>
+<td><code>profile.getName() / getUrl() / getVersion() / getTitle()</code></td>
+<td>Property syntax (<code>profile.name</code>) returns the HAPI primitive (a <code>StringType</code>), which does not compare equal to an EOL string; HAPI getters return plain values.</td>
+</tr>
+<tr class="even">
+<td>Profile</td>
+<td><code>profile.status (enum)</code></td>
+<td><code>profile.getStatus().toCode()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Profile</td>
+<td><code>profile.kind / derivation (enum)</code></td>
+<td><code>profile.getKind().toCode() / getDerivation().toCode()</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Profile</td>
+<td><code>profile.abstract_</code></td>
+<td><code>profile.getAbstract()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Profile</td>
+<td><code>profile.baseDefinitionUrl</code></td>
+<td><code>profile.getBaseDefinition()</code></td>
+<td>A canonical URL string.</td>
+</tr>
+<tr class="even">
+<td>Profile</td>
+<td><code>profile.baseProfile</code></td>
+<td><code>profile.baseDefinition.resolve()</code></td>
+<td><code>null</code> when the base is not loaded (for example a core resource), never an exception. Guard with <code>profile.hasBaseDefinition()</code>.</td>
+</tr>
+<tr class="odd">
+<td>Profile</td>
+<td><code>profile.elements</code></td>
+<td><code>profile.snapshot.element</code></td>
+<td>Where a profile has no snapshot, <code>profile.snapshot()</code> generates one (see <code>sd.snapshot()</code>); <code>profile.differential.element</code> is the alternative.</td>
+</tr>
+<tr class="even">
+<td>ElementDef</td>
+<td><code>elem.path / min / max</code></td>
+<td><code>elem.getPath() / getMin() / getMax()</code></td>
+<td><code>max</code> is a string (<code>"*"</code>).</td>
+</tr>
+<tr class="odd">
+<td>ElementDef</td>
+<td><code>elem.name</code></td>
+<td><code>elem.getPath().split("\\.").last()</code></td>
+<td>The old <code>name</code> was the last path segment.</td>
+</tr>
+<tr class="even">
+<td>ElementDef</td>
+<td><code>elem.short_ / definition</code></td>
+<td><code>elem.getShort() / getDefinition()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>ElementDef</td>
+<td><code>elem.mustSupport / isModifier / isSummary</code></td>
+<td><code>elem.getMustSupport() / getIsModifier() / getIsSummary()</code></td>
+<td>Unset booleans read as <code>false</code>.</td>
+</tr>
+<tr class="even">
+<td>ElementDef</td>
+<td><code>elem.children / elem.parent</code></td>
+<td><code>elem.children / elem.parent</code></td>
+<td>Unchanged: computed from path and <code>sliceName</code> within the owning StructureDefinition. <code>elem.getChildren()</code> / <code>getParent()</code> also work.</td>
+</tr>
+<tr class="odd">
+<td>ElementDef</td>
+<td><code>elem.types</code></td>
+<td><code>elem.type</code></td>
+<td>`elem.type.collect(t</td>
+</tr>
+<tr class="even">
+<td>ElementDef</td>
+<td><code>elem.constraints</code></td>
+<td><code>elem.constraint</code></td>
+<td><code>getKey()</code>, <code>getSeverity().toCode()</code>, <code>getHuman()</code>, <code>getExpression()</code>, <code>getXpath()</code>.</td>
+</tr>
+<tr class="odd">
+<td>ElementDef</td>
+<td><code>elem.slicing</code></td>
+<td><code>elem.slicing</code></td>
+<td><code>slicing.discriminator</code> with <code>getType().toCode()</code> and <code>getPath()</code> replaces <code>discriminatorType</code> / <code>discriminatorPath</code>; <code>getRules().toCode()</code>, <code>getOrdered()</code>.</td>
+</tr>
+<tr class="even">
+<td>ElementDef</td>
+<td><code>elem.binding (null if none)</code></td>
+<td><code>elem.hasBinding() / elem.binding</code></td>
+<td>Test with <code>hasBinding()</code>; the old model used <code>elem.binding &lt;&gt; null</code>.</td>
+</tr>
+<tr class="odd">
+<td>TypeRef</td>
+<td><code>typeRef.code / profile / targetProfile</code></td>
+<td><code>type.getCode() / type.getProfile() / type.getTargetProfile()</code></td>
+<td>Lists of canonical values.</td>
+</tr>
+<tr class="even">
+<td>TypeRef</td>
+<td><code>typeRef.resolvedProfile</code></td>
+<td><code>type.getProfile().first().resolve()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Binding</td>
+<td><code>binding.strength</code></td>
+<td><code>binding.getStrength().toCode()</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Binding</td>
+<td><code>binding.valueSetUri</code></td>
+<td><code>binding.getValueSet()</code></td>
+<td>A canonical URL string.</td>
+</tr>
+<tr class="odd">
+<td>Binding</td>
+<td><code>binding.resolvedValueSet</code></td>
+<td><code>binding.valueSet.resolve()</code></td>
+<td><code>null</code> when the value set is not loaded.</td>
+</tr>
+<tr class="even">
+<td>ValueSet</td>
+<td><code>vs.includes / excludes</code></td>
+<td><code>vs.compose.include / vs.compose.exclude</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>ValueSet</td>
+<td><code>include.concepts / filters</code></td>
+<td><code>include.concept / include.filter</code></td>
+<td><code>getCode()</code>, <code>getDisplay()</code> on a concept; <code>getProperty()</code>, <code>getOp().toCode()</code>, <code>getValue()</code> on a filter.</td>
+</tr>
+<tr class="even">
+<td>ValueSet</td>
+<td>(derived expansion queries)</td>
+<td><code>vs.expand() / vs.contains(system, code)</code></td>
+<td>Offline unless <code>terminologyServer</code> is set.</td>
+</tr>
+<tr class="odd">
+<td>CodeSystem</td>
+<td><code>cs.concepts / concept.children</code></td>
+<td><code>cs.concept / concept.concept</code></td>
+<td>Recurse over <code>concept.concept</code> for descendants. A concept has no <code>parent</code> property.</td>
+</tr>
+<tr class="even">
+<td>CodeSystem</td>
+<td><code>cs.content (enum)</code></td>
+<td><code>cs.getContent().toCode()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>ConceptMap</td>
+<td><code>cm.groups</code></td>
+<td><code>cm.group</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>ConceptMap</td>
+<td><code>group.mappings</code></td>
+<td><code>group.element, then element.target</code></td>
+<td><code>target.getCode()</code> and <code>getEquivalence()</code> (R4) / <code>getRelationship()</code> (R5) replace <code>targetCode</code> and <code>equivalence</code>.</td>
+</tr>
+<tr class="odd">
+<td>CapabilityStatement</td>
+<td><code>cs.resources</code></td>
+<td><code>cs.rest.resource</code></td>
+<td><code>getType()</code>, <code>getProfile()</code>, <code>getSupportedProfile()</code>, <code>getInteraction()</code>.</td>
+</tr>
+<tr class="even">
+<td>SearchParameter</td>
+<td><code>sp.base / code / type / expression</code></td>
+<td><code>sp.base / sp.getCode() / sp.getType().toCode() / sp.getExpression()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>OperationDefinition</td>
+<td><code>od.resource / system / type / instance</code></td>
+<td><code>od.resource / od.getSystem() / od.getType() / od.getInstance()</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>ImplementationGuide</td>
+<td><code>ig.profiles / valueSets / codeSystems</code></td>
+<td><code>StructureDefinition.allInstances() etc., or ig.definition.resource</code></td>
+<td>The old reference lists were filled from the loaded package; there are no derived lists.</td>
+</tr>
+<tr class="odd">
+<td>Any</td>
+<td><code>x.eClass(), x.eContainer(), EMF reflection</code></td>
+<td>(none)</td>
+<td>The objects are HAPI objects, not EObjects. Epsilon's reflective EMF tools (Exeed, EMF compare) no longer apply to a conformance model.</td>
+</tr>
+<tr class="even">
+<td>Any</td>
+<td><code>BindingStrength#required</code></td>
+<td><code>binding.getStrength().toCode() = "required"</code></td>
+<td>HAPI enumerations replace the EEnums.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="things-to-know">Things to know</h2>
+<ul>
+<li><code>resolve()</code>, <code>snapshot()</code> and the other contributed operations are registered through the extension point; in a headless Ant task of an Epsilon build before 2.9.0.202610022019 call <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> first.</li>
+<li>Primitive properties read with property syntax (<code>profile.name</code>) are HAPI primitive objects. Use the HAPI getter (<code>profile.getName()</code>) wherever the value is compared or concatenated as a string.</li>
+<li>Cross-references are canonical URL strings; <code>resolve()</code> returns the loaded resource or <code>null</code>.</li>
+<li>Snapshots are generated on demand (<code>sd.snapshot()</code>) rather than at load; set <code>generateSnapshots=true</code> to generate them at load.</li>
+<li>Packages and files are loaded exactly as before; there is no data migration.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/conformance-operations.html">Conformance operations</a>: <code>resolve()</code>, <code>snapshot()</code>, <code>expand()</code>, <code>contains</code>, tree navigation, authoring.</li>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a>: <code>fhirVersion</code>, <code>generateSnapshots</code>, <code>terminologyServer</code>.</li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless</a>: the <code>FhirOperationContributors</code> preamble for older Epsilon builds.</li>
+<li><a href="../foundations/logical-driver.html">Logical driver</a>: the logical model driver is on HAPI objects too; this page covers only the conformance model, and <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a> covers the logical one.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The figure "1448 StructureDefinitions for AU Core with dependencies" in the <code>Profile</code> row comes from the former help page and was not reproduced here.</li>
+<li>The HAPI getter names in the Navigation table (for example <code>getIsModifier()</code>, <code>getEquivalence()</code> versus <code>getRelationship()</code>) come from the former help page; they follow HAPI's R4 and R5 model classes but were not compiled against them for this page.</li>
+<li>The Epsilon version bound for the <code>FhirOperationContributors</code> preamble (2.9.0.202610022019) rests on <a href="../foundations/ant-and-headless.html">Ant and headless</a>, which cites Epsilon sources; it was not re-tested.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/migration-from-ecore.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

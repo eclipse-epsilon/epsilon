@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+   <!-- The model types of the three FHIR drivers for Epsilon's launch configurations (Models > Add) and for the
+        headless <epsilon.loadModel type="..."> lookup (ModelTypeExtension.forType). They are declared here, not in
+        the driver bundles, because `class` and `dialog` are both instantiated from the declaring bundle, which
+        therefore has to see the drivers and the dialogs. Each type must be declared exactly once, or it appears
+        twice in the picker. The drivers' own eol.modelTypes / eol.engine.modelType registrations stay in their bundles. -->
+   <extension
+         id="fhir"
+         name="fhir"
+         point="org.eclipse.epsilon.common.dt.modelType">
+      <modelType
+            class="org.eclipse.epsilon.emc.fhir.FhirModel"
+            dialog="org.eclipse.epsilon.emc.fhir.dt.FhirModelConfigurationDialog"
+            icon="icons/fhir.png"
+            label="FHIR"
+            stable="true"
+            type="FHIR"/>
+   </extension>
+   <extension
+         id="fhirConformance"
+         name="fhirConformance"
+         point="org.eclipse.epsilon.common.dt.modelType">
+      <modelType
+            class="org.eclipse.epsilon.emc.fhir.conformance.FhirConformanceModel"
+            dialog="org.eclipse.epsilon.emc.fhir.dt.ConformanceModelConfigurationDialog"
+            icon="icons/fhir.png"
+            label="FHIR Conformance"
+            stable="true"
+            type="FHIRConformance"/>
+   </extension>
+   <extension
+         id="fhirLogical"
+         name="fhirLogical"
+         point="org.eclipse.epsilon.common.dt.modelType">
+      <modelType
+            class="org.eclipse.epsilon.emc.fhir.logical.FhirLogicalModelDriver"
+            dialog="org.eclipse.epsilon.emc.fhir.dt.LogicalModelConfigurationDialog"
+            icon="icons/fhir.png"
+            label="FHIR Logical Model"
+            stable="true"
+            type="FHIRLogicalModel"/>
+   </extension>
+</plugin>

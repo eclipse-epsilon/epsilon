@@ -128,6 +128,8 @@
     <maven.compiler.target>1.8</maven.compiler.target>
     <swt.version>3.114.0</swt.version>
     <jena.version>5.1.0</jena.version>
+    <hapi.fhir.version>8.0.0</hapi.fhir.version>
+    <fhir.core.version>6.4.0</fhir.core.version>
   </properties>
 
   <modules>
@@ -209,6 +211,11 @@
     <module>plugins/org.eclipse.epsilon.rdf.emf/pom-plain.xml</module>
     <module>plugins/org.eclipse.epsilon.rdf.validation/pom-plain.xml</module>
     <module>plugins/org.eclipse.epsilon.emc.rdf.emf/pom-plain.xml</module>
+
+    <!-- FHIR -->
+    <module>plugins/org.eclipse.epsilon.emc.fhir/pom-plain.xml</module>
+    <module>plugins/org.eclipse.epsilon.emc.fhir.conformance/pom-plain.xml</module>
+    <module>plugins/org.eclipse.epsilon.emc.fhir.logical/pom-plain.xml</module>
   </modules>
 
   <!--
@@ -737,6 +744,52 @@ same version of EMF / other bits always.
         <artifactId>apache-jena-libs</artifactId>
         <type>pom</type>
         <version>${jena.version}</version>
+      </dependency>
+      <!-- HAPI FHIR, for the FHIR EMC driver -->
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-base</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-structures-r4</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-structures-r5</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-client</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-validation</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-converter</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>hapi-fhir-caching-caffeine</artifactId>
+        <version>${hapi.fhir.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>org.hl7.fhir.validation</artifactId>
+        <version>${fhir.core.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ca.uhn.hapi.fhir</groupId>
+        <artifactId>org.hl7.fhir.convertors</artifactId>
+        <version>${fhir.core.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+   <extension point="org.eclipse.epsilon.eol.engine.modelType">
+      <modelType
+            name="FHIR"
+            class="org.eclipse.epsilon.emc.fhir.FhirModel">
+      </modelType>
+   </extension>
+   <!-- Headless discovery of the operation contributors registered by the FHIR driver bundles:
+        new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();
+        An Epsilon tool is what lets Native resolve a class of this bundle inside Eclipse, including
+        under the headless Ant runner (see FhirOperationContributors). -->
+   <extension point="org.eclipse.epsilon.common.dt.tool">
+      <tool
+            class="org.eclipse.epsilon.emc.fhir.FhirOperationContributors"
+            defaultName="fhirOperationContributors"
+            description="Registers the FHIR driver operation contributors on the running module (headless Ant tasks)"/>
+   </extension>
+   <!-- The org.eclipse.epsilon.common.dt.modelType registration (launch-configuration picker and the
+        epsilon.loadModel type= lookup) is in org.eclipse.epsilon.emc.fhir.dt, next to its dialog. -->
+</plugin>

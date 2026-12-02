@@ -1,0 +1,6 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Epsilon FHIR EMC Driver Documentation
+Bundle-SymbolicName: org.eclipse.epsilon.emc.fhir.doc;singleton:=true
+Bundle-Version: 2.10.0.qualifier
+Bundle-Vendor: Eclipse Epsilon
