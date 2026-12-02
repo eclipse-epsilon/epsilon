@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Fails while the copyright-holder placeholder is still present in any FHIR EMC
-# source file. The placeholder @@COPYRIGHT-HOLDER@@ is deliberately left in the
-# EPL-2.0 headers until the copyright holder is confirmed (pending Michael
-# Lawley's answer — see openspec change epsilon-upstream-integration). Once the
-# holder is known, replace every occurrence and this check will pass.
+# Fails if the copyright-holder placeholder @@COPYRIGHT-HOLDER@@ reappears in any
+# FHIR EMC source file. The holder was confirmed by CSIRO (Michael Lawley,
+# 2026-12-02) as "Commonwealth Scientific and Industrial Research Organisation
+# (CSIRO)" and the headers were filled in; this guard stops the placeholder from
+# coming back.
 #
 # Usage:  bash releng/check-fhir-copyright-holder.sh
 # Exit:   0 if no placeholder remains, 1 (with a file list) if it does.
