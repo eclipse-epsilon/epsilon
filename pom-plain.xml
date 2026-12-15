@@ -126,6 +126,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.source>1.8</maven.compiler.source>
     <maven.compiler.target>1.8</maven.compiler.target>
+    <maven.compiler.release>8</maven.compiler.release>
     <swt.version>3.114.0</swt.version>
     <jena.version>5.1.0</jena.version>
   </properties>
