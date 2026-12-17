@@ -27,44 +27,44 @@ public class EolOperationFactory {
 	protected final Map<String, AbstractOperation> operationCache = new HashMap<>(64);
 	
 	public EolOperationFactory() {
-		operationCache.put("assert", new AssertOperation());
-		operationCache.put("assertError", new AssertErrorOperation());
-		operationCache.put("atLeastNMatch", new NMatchOperation(NMatchOperation.MatchMode.MINIMUM));
-		operationCache.put("atMostNMatch", new NMatchOperation(NMatchOperation.MatchMode.MAXIMUM));
-		operationCache.put("collect", new CollectOperation());
-		operationCache.put("count", new CountOperation());
-		operationCache.put("exists", new ExistsOperation());
-		operationCache.put("none", new NMatchOperation(NMatchOperation.MatchMode.EXACT, 0));
-		operationCache.put("one", new NMatchOperation(NMatchOperation.MatchMode.EXACT, 1));
-		operationCache.put("nMatch", new NMatchOperation(NMatchOperation.MatchMode.EXACT));
-		operationCache.put("forAll", new ForAllOperation());
-		operationCache.put("reject", new RejectOperation());
-		operationCache.put("rejectOne", new RejectOneOperation());
-		operationCache.put("select", new SelectOperation());
-		operationCache.put("selectOne", new SelectOneOperation());
-		operationCache.put("selectFirst", new SelectFirstOperation());
-		operationCache.put("aggregate", new AggregateOperation());
-		operationCache.put("closure", new ClosureOperation());
-		operationCache.put("sortBy", new SortByOperation());
-		operationCache.put("mapBy", new MapByOperation());
-		operationCache.put("as", new AsOperation());
-		operationCache.put("find", new FindOperation());
-		operationCache.put("findOne", new FindOneOperation());
-		operationCache.put("parallelCount", new ParallelCountOperation());
-		operationCache.put("parallelSelect", new ParallelSelectOperation());
-		operationCache.put("parallelSelectOne", new ParallelSelectOneOperation());
-		operationCache.put("parallelReject", new ParallelRejectOperation());
-		operationCache.put("parallelRejectOne", new ParallelRejectOneOperation());
-		operationCache.put("parallelOne", new ParallelNMatchOperation(NMatchOperation.MatchMode.EXACT, 1));
-		operationCache.put("parallelNone", new ParallelNMatchOperation(NMatchOperation.MatchMode.EXACT, 0));
-		operationCache.put("parallelNMatch", new ParallelNMatchOperation(NMatchOperation.MatchMode.EXACT));
-		operationCache.put("parallelAtMostNMatch", new ParallelNMatchOperation(NMatchOperation.MatchMode.MAXIMUM));
-		operationCache.put("parallelAtLeastNMatch", new ParallelNMatchOperation(NMatchOperation.MatchMode.MINIMUM));
-		operationCache.put("parallelExists", new ParallelExistsOperation());
-		operationCache.put("parallelForAll", new ParallelForAllOperation());
-		operationCache.put("parallelCollect", new ParallelCollectOperation());
-		operationCache.put("parallelSortBy", new ParallelSortByOperation());
-		operationCache.put("parallelMapBy", new ParallelMapByOperation());
+		setOperation("assert", new AssertOperation());
+		setOperation("assertError", new AssertErrorOperation());
+		setOperation("atLeastNMatch", new NMatchOperation(NMatchOperation.MatchMode.MINIMUM));
+		setOperation("atMostNMatch", new NMatchOperation(NMatchOperation.MatchMode.MAXIMUM));
+		setOperation("collect", new CollectOperation());
+		setOperation("count", new CountOperation());
+		setOperation("exists", new ExistsOperation());
+		setOperation("none", new NMatchOperation(NMatchOperation.MatchMode.EXACT, 0));
+		setOperation("one", new NMatchOperation(NMatchOperation.MatchMode.EXACT, 1));
+		setOperation("nMatch", new NMatchOperation(NMatchOperation.MatchMode.EXACT));
+		setOperation("forAll", new ForAllOperation());
+		setOperation("reject", new RejectOperation());
+		setOperation("rejectOne", new RejectOneOperation());
+		setOperation("select", new SelectOperation());
+		setOperation("selectOne", new SelectOneOperation());
+		setOperation("selectFirst", new SelectFirstOperation());
+		setOperation("aggregate", new AggregateOperation());
+		setOperation("closure", new ClosureOperation());
+		setOperation("sortBy", new SortByOperation());
+		setOperation("mapBy", new MapByOperation());
+		setOperation("as", new AsOperation());
+		setOperation("find", new FindOperation());
+		setOperation("findOne", new FindOneOperation());
+		setOperation("parallelCount", new ParallelCountOperation());
+		setOperation("parallelSelect", new ParallelSelectOperation());
+		setOperation("parallelSelectOne", new ParallelSelectOneOperation());
+		setOperation("parallelReject", new ParallelRejectOperation());
+		setOperation("parallelRejectOne", new ParallelRejectOneOperation());
+		setOperation("parallelOne", new ParallelNMatchOperation(NMatchOperation.MatchMode.EXACT, 1));
+		setOperation("parallelNone", new ParallelNMatchOperation(NMatchOperation.MatchMode.EXACT, 0));
+		setOperation("parallelNMatch", new ParallelNMatchOperation(NMatchOperation.MatchMode.EXACT));
+		setOperation("parallelAtMostNMatch", new ParallelNMatchOperation(NMatchOperation.MatchMode.MAXIMUM));
+		setOperation("parallelAtLeastNMatch", new ParallelNMatchOperation(NMatchOperation.MatchMode.MINIMUM));
+		setOperation("parallelExists", new ParallelExistsOperation());
+		setOperation("parallelForAll", new ParallelForAllOperation());
+		setOperation("parallelCollect", new ParallelCollectOperation());
+		setOperation("parallelSortBy", new ParallelSortByOperation());
+		setOperation("parallelMapBy", new ParallelMapByOperation());
 		createCache();
 	}
 	
@@ -79,10 +79,23 @@ public class EolOperationFactory {
 	 * Retrieves the exact operation based on the given name.
 	 * 
 	 * @param name The operation name.
-	 * @return The cached operation, or <code>null</code> if no operation could be found.
+	 * @return The operation, or <code>null</code> if no operation could be found.
 	 */
+	public AbstractOperation getOperation(String name) {
+		return operationCache.get(name);
+	}
+	
+	@Deprecated
 	public AbstractOperation getOperationFor(String name) {
 		return operationCache.get(name);
+	}
+	
+	public void setOperation(String name, AbstractOperation operation) {
+		operationCache.put(name, operation);
+	}
+	
+	public void removeOperation(String name) {
+		operationCache.remove(name);
 	}
 	
 	/**

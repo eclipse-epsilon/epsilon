@@ -46,9 +46,7 @@ public abstract class EObjectImageTextProvider {
 		
 		module = new EolModule();
 		module.getContext().getModelRepository().addModel(model);
-		module.getContext().setOperationFactory(new EolOperationFactory() {
-			{
-				operationCache.put("label", new SimpleOperation() {
+		module.getContext().getOperationFactory().setOperation("label", new SimpleOperation() {
 					@Override
 					public Object execute(Object source, List<?> parameters, IEolContext context, ModuleElement ast) throws EolRuntimeException {
 						return getEObjectReferenceLabel(source,getBasicEObjectLabel(source));
@@ -66,11 +64,7 @@ public abstract class EObjectImageTextProvider {
 					}
 					
 				});
-			}
-		});
 		
-		//module.getContext().getIntrospectionManager().setDefaultPropertyGetter(new JavaEmfPropertyGetter());
-		//module.getContext().getIntrospectionManager().setDefaultPropertySetter(new JavaEmfPropertySetter());
 		module.getContext().setOutputStream(outputStream);
 		module.getContext().setErrorStream(errorStream);
 	}

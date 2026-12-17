@@ -14,8 +14,8 @@ import org.eclipse.epsilon.eol.execute.operations.EolOperationFactory;
 public class EglOperationFactory extends EolOperationFactory {
 	
 	public EglOperationFactory() {
-		operationCache.put("include", new IncludeOperation());
-		operationCache.put("_outdent", new OutdentOperation());
+		setOperation("include", new IncludeOperation());
+		setOperation("_outdent", new OutdentOperation());
 	}
 	
 }

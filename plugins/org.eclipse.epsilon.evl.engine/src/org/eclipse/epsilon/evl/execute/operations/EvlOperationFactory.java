@@ -15,9 +15,9 @@ public class EvlOperationFactory extends EolOperationFactory {
 	
 	public EvlOperationFactory() {
 		SatisfiesOperation satisfiesAll = new SatisfiesOperation(true);
-		operationCache.put("satisfies", satisfiesAll);
-		operationCache.put("satisfiesAll", satisfiesAll);
-		operationCache.put("satisfiesOne", new SatisfiesOperation(false));
+		setOperation("satisfies", satisfiesAll);
+		setOperation("satisfiesAll", satisfiesAll);
+		setOperation("satisfiesOne", new SatisfiesOperation(false));
 	}
 	
 }

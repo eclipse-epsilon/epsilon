@@ -16,8 +16,8 @@ public class EclOperationFactory extends EolOperationFactory {
 	
 	public EclOperationFactory() {
 		super();
-		operationCache.put("matches", new MatchesOperation());
-		operationCache.put("doMatch", new DoMatchOperation());
+		setOperation("matches", new MatchesOperation());
+		setOperation("doMatch", new DoMatchOperation());
 	}
 	
 }

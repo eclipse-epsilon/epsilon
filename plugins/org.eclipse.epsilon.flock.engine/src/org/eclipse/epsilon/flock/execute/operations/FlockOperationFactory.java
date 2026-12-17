@@ -14,6 +14,6 @@ import org.eclipse.epsilon.eol.execute.operations.EolOperationFactory;
 public class FlockOperationFactory extends EolOperationFactory {
 	
 	public FlockOperationFactory() {
-		operationCache.put("equivalent", new EquivalentOperation());
+		setOperation("equivalent", new EquivalentOperation());
 	}
 }

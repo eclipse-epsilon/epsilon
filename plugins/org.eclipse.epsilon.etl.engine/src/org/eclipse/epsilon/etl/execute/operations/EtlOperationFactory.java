@@ -14,8 +14,8 @@ import org.eclipse.epsilon.eol.execute.operations.EolOperationFactory;
 public class EtlOperationFactory extends EolOperationFactory {
 	
 	public EtlOperationFactory() {
-		operationCache.put("equivalent", new EquivalentOperation());
-		operationCache.put("equivalents", new EquivalentsOperation());
+		setOperation("equivalent", new EquivalentOperation());
+		setOperation("equivalents", new EquivalentsOperation());
 	}
 	
 }

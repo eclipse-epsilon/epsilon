@@ -16,9 +16,9 @@ public class EmlOperationFactory extends EolOperationFactory {
 	
 	public EmlOperationFactory () {
 		super();
-		operationCache.put("matches", new MatchesOperation());
-		operationCache.put("equivalent", new EquivalentOperation());
-		operationCache.put("equivalents", new EquivalentsOperation());
+		setOperation("matches", new MatchesOperation());
+		setOperation("equivalent", new EquivalentOperation());
+		setOperation("equivalents", new EquivalentsOperation());
 	}
 	
 }
