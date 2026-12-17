@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Configuration dialogs - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="configuration-dialogs">Configuration dialogs</h1>
+<p>The <code>org.eclipse.epsilon.emc.fhir.dt</code> bundle gives each of the three model types its own configuration dialog in Epsilon's launch configuration. This guide shows the dialogs, maps every field to its property key, lists the rules that enable or disable controls, and quotes the validation messages. The property semantics are in the <a href="../foundations/configuration-reference.html">Configuration reference</a>; this page covers only what the dialog adds.</p>
+<p>The dialogs are thin. Each maps widgets to and from a plain Java settings class (<code>FhirModelSettings</code>, <code>ConformanceModelSettings</code>, <code>LogicalModelSettings</code> in <code>org.eclipse.epsilon.emc.fhir.dt.settings</code>) that owns the keys, defaults and validation. Those classes have no SWT dependency and are unit-tested on a plain classpath; the dialog classes themselves are tested in a workbench (<code>tests/org.eclipse.epsilon.emc.fhir.ui</code>).</p>
+<h2 id="open-a-dialog">Open a dialog</h2>
+<ol type="1">
+<li>In an Epsilon launch configuration (for example an EOL Program), open the <strong>Models</strong> tab.</li>
+<li>Choose <strong>Add...</strong>. The picker lists <em>FHIR</em>, <em>FHIR Conformance</em> and <em>FHIR Logical Model</em> once each (<code>ModelTypeDialogTest#eachTypeIsListedOnceInTheWorkbenchRegistry</code>).</li>
+<li>Choose a type and <strong>OK</strong>. The matching dialog opens.</li>
+<li>To change a model later, select it and choose <strong>Edit...</strong>. <strong>Duplicate</strong> and <strong>Remove</strong> are the usual Epsilon buttons.</li>
+</ol>
+<p><img src="../images/ide/model-type-picker.png" alt="The Select type of model dialog with FHIR selected; FHIR Conformance, FHIR Logical Model, Plain XML Document and YAML Document follow" /></p>
+<p><img src="../images/ide/launch-configuration-models.png" alt="The Models tab of a launch configuration listing three models: Patients, AU and Airport, with Add, Edit, Remove and Duplicate buttons" /></p>
+<p>All three dialogs start with an <strong>Identification</strong> group holding <strong>Name</strong> (<code>name</code>) and <strong>Aliases</strong> (<code>aliases</code>, comma-separated), supplied by Epsilon's <code>AbstractModelConfigurationDialog</code>. Pressing <strong>OK</strong> also writes <code>type</code> (<code>FHIR</code>, <code>FHIRConformance</code> or <code>FHIRLogicalModel</code>). The dialog does not validate the name.</p>
+<h2 id="common-behaviour">Common behaviour</h2>
+<ul>
+<li>Validation runs on every edit. The title area shows the first problem; errors come before warnings. An error shows in the error style and disables <strong>OK</strong>; a warning shows in the message area and does not. With no problem, the title area shows the dialog's default text.</li>
+<li>The <code>?</code> button at the bottom left and the F1 key open the matching help page (see <a href="#f1-help">F1 help</a>).</li>
+<li>Every label and field has a tooltip that begins with the property key, for example <code>fhirVersion: the FHIR release of the resources. R4 (the default) or R5</code>.</li>
+<li>A <strong>FHIR version</strong> value that the combo does not offer (for example <code>R3</code> from an old launch configuration) is added to the combo, so editing and pressing <strong>OK</strong> does not change it (<code>FhirDialogTest#anUnsupportedVersionSurvivesARoundTrip</code>).</li>
+<li>Keys the dialog has no widget for are copied from the properties it was opened with, so editing does not drop them (<code>keepHidden</code>).</li>
+<li>Directory rows have two buttons, <strong>Browse Workspace...</strong> and <strong>Browse File System...</strong>; see <a href="#browse-workspace-stores-a-disk-location">Browse Workspace stores a disk location</a>.</li>
+</ul>
+<h2 id="the-fhir-dialog">The FHIR dialog</h2>
+<p>Title: <em>Configure FHIR model</em>. Default message: <em>Configure the details of the FHIR model</em>. Class <code>FhirModelConfigurationDialog</code>.</p>
+<p><img src="../images/dialogs/fhir-default.png" alt="The FHIR dialog for a new model: Files selected, Directory empty, Server URL and Resource types disabled, error message &quot;The directory is required when the source type is file&quot;, OK disabled" /></p>
+<p><img src="../images/dialogs/fhir-filled.png" alt="The FHIR dialog filled in for a server: name Patients, alias P, Server selected, URL http://localhost:8080/fhir, resource types Patient,Observation, OK enabled" /></p>
+<p><img src="../images/dialogs/fhir-error.png" alt="The FHIR dialog with Server selected and the URL localhost:8080/fhir, error message &quot;The server URL must be an http or https URL&quot;, OK disabled" /></p>
+<h3 id="fields">Fields</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Group</th>
+<th>Field</th>
+<th>Key</th>
+<th>Control</th>
+<th>Default for a new model</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Identification</td>
+<td>Name</td>
+<td><code>name</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td>Identification</td>
+<td>Aliases</td>
+<td><code>aliases</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td>Source</td>
+<td>FHIR version</td>
+<td><code>fhirVersion</code></td>
+<td>read-only combo <code>R4</code>, <code>R5</code></td>
+<td><code>R4</code></td>
+</tr>
+<tr class="even">
+<td>Source</td>
+<td>Source type</td>
+<td><code>sourceType</code></td>
+<td>radio: <strong>Files</strong> = <code>file</code>, <strong>Server</strong> = <code>server</code></td>
+<td>Files</td>
+</tr>
+<tr class="odd">
+<td>Source</td>
+<td>Directory</td>
+<td><code>directory</code></td>
+<td>text and browse buttons</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td>Source</td>
+<td>Server URL</td>
+<td><code>serverUrl</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td>Source</td>
+<td>Resource types</td>
+<td><code>resourceTypes</code></td>
+<td>text (empty means <code>Patient</code> and <code>Observation</code> only, as the tooltip says, not every type)</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td>Store Options</td>
+<td>Store on disposal</td>
+<td><code>storeOnDisposal</code></td>
+<td>checkbox</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+<p><code>readOnLoad</code> has no widget because <code>FhirModel</code> ignores it; a stored value is passed through.</p>
+<h3 id="dependent-controls">Dependent controls</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Selection</th>
+<th>Enabled</th>
+<th>Disabled</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Files</td>
+<td>Directory and its browse buttons</td>
+<td>Server URL, Resource types</td>
+</tr>
+<tr class="even">
+<td>Server</td>
+<td>Server URL, Resource types</td>
+<td>Directory and its browse buttons</td>
+</tr>
+</tbody>
+</table>
+<p>The disabled fields keep their text and are still written on <strong>OK</strong> (<code>readSettings()</code> reads all five), so switching the radio does not lose a typed value. An empty value is removed from the properties, not stored as an empty string (<code>FhirModelSettingsTest#omittedOptionalsAreAbsentNotEmpty</code>).</p>
+<h2 id="the-conformance-dialog">The Conformance dialog</h2>
+<p>Title: <em>Configure FHIR conformance model</em>. Default message: <em>Configure the details of the FHIR conformance model</em>. Class <code>ConformanceModelConfigurationDialog</code>.</p>
+<p><img src="../images/dialogs/conformance-default.png" alt="The Conformance dialog for a new model: all source fields empty, Resolve dependencies greyed out, error message &quot;At least one source is required: a directory, a package file, a package id or a list of package ids&quot;, OK disabled" /></p>
+<p><img src="../images/dialogs/conformance-filled.png" alt="The Conformance dialog filled in: name AU, package id hl7.fhir.au.base, version 6.0.0, package ids hl7.terminology#6.0.0, dependencies resolved, R4, core specification on, terminology server https://tx.fhir.org/r4, OK enabled" /></p>
+<p><img src="../images/dialogs/conformance-error.png" alt="The Conformance dialog with terminology server tx.fhir.org/r4, error message &quot;The terminology server must be an http or https URL&quot;, OK disabled" /></p>
+<h3 id="fields-1">Fields</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Group</th>
+<th>Field</th>
+<th>Key</th>
+<th>Control</th>
+<th>Default for a new model</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Identification</td>
+<td>Name, Aliases</td>
+<td><code>name</code>, <code>aliases</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td>Sources (at least one; all given are loaded)</td>
+<td>Directory</td>
+<td><code>conformanceDirectory</code></td>
+<td>text and browse buttons</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>Package file</td>
+<td><code>packageFile</code></td>
+<td>text and browse buttons (<code>*.tgz;*.tar.gz</code> filter)</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>Package id</td>
+<td><code>packageId</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>Package version</td>
+<td><code>packageVersion</code></td>
+<td>text</td>
+<td>empty (latest)</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>Package ids</td>
+<td><code>packageIds</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>Resolve dependencies of packages</td>
+<td><code>resolveDependencies</code></td>
+<td>checkbox</td>
+<td>off</td>
+</tr>
+<tr class="even">
+<td>Engine</td>
+<td>FHIR version</td>
+<td><code>fhirVersion</code></td>
+<td>read-only combo</td>
+<td><code>R4</code></td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>Use the FHIR core specification</td>
+<td><code>useBaseSpec</code></td>
+<td>checkbox</td>
+<td>on</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>Generate missing snapshots on load</td>
+<td><code>generateSnapshots</code></td>
+<td>checkbox</td>
+<td>off</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>Terminology server</td>
+<td><code>terminologyServer</code></td>
+<td>text</td>
+<td>empty (no network access)</td>
+</tr>
+</tbody>
+</table>
+<p>There are no <strong>Read on load</strong> or <strong>Store on disposal</strong> checkboxes because the driver honours neither (<code>ConformanceDialogTest#thereAreNoLoadOrStoreOptionsBecauseTheDriverHonoursNeither</code>). Stored values of those two keys pass through.</p>
+<h3 id="dependent-controls-1">Dependent controls</h3>
+<ul>
+<li><strong>Resolve dependencies of packages</strong> is enabled only while at least one of Package file, Package id or Package ids is non-blank (<code>packageChanged()</code>); with none it is greyed out, as in the default screenshot (<code>ConformanceDialogTest#packageOptionsAreEnabledOnlyOncePackagesAreNamed</code>).</li>
+<li><strong>Package version</strong> stays editable even without a package id, so that you can clear the field that a warning is about.</li>
+<li>The sources do not exclude each other; the group title says so. See <a href="../foundations/configuration-reference.html#combining-sources">Combining sources</a> for the load order.</li>
+</ul>
+<h2 id="the-logical-model-dialog">The Logical Model dialog</h2>
+<p>Title: <em>Configure FHIR logical model</em>. Default message: <em>Configure the details of the FHIR logical model</em>. Class <code>LogicalModelConfigurationDialog</code>.</p>
+<p><img src="../images/dialogs/logical-default.png" alt="The Logical Model dialog for a new model: Directory empty, R4, Read on load on, Store on disposal off, error message &quot;A logical model directory or a package id is required when the model is read on load&quot;, OK disabled" /></p>
+<p><img src="../images/dialogs/logical-filled.png" alt="The Logical Model dialog filled in: name Airport, directory /home/user/models/airport, package id hl7.fhir.uv.tools.r4 with version 1.1.2, R4, both Read on load and Store on disposal on, OK enabled" /></p>
+<p>There is no separate error screenshot: the new-model state already shows the dialog's only error.</p>
+<h3 id="fields-2">Fields</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Group</th>
+<th>Field</th>
+<th>Key</th>
+<th>Control</th>
+<th>Default for a new model</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Identification</td>
+<td>Name, Aliases</td>
+<td><code>name</code>, <code>aliases</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td>Source</td>
+<td>Directory</td>
+<td><code>logicalModelDirectory</code></td>
+<td>text and browse buttons</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td>Source</td>
+<td>Package id</td>
+<td><code>packageId</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="even">
+<td>Source</td>
+<td>Package version</td>
+<td><code>packageVersion</code></td>
+<td>text</td>
+<td>empty</td>
+</tr>
+<tr class="odd">
+<td>Source</td>
+<td>FHIR version</td>
+<td><code>fhirVersion</code></td>
+<td>read-only combo</td>
+<td><code>R4</code></td>
+</tr>
+<tr class="even">
+<td>Load/Store Options</td>
+<td>Read on load</td>
+<td><code>readOnLoad</code></td>
+<td>checkbox</td>
+<td>on</td>
+</tr>
+<tr class="odd">
+<td>Load/Store Options</td>
+<td>Store on disposal</td>
+<td><code>storeOnDisposal</code></td>
+<td>checkbox</td>
+<td>off</td>
+</tr>
+</tbody>
+</table>
+<h3 id="dependent-controls-2">Dependent controls</h3>
+<p>None enable or disable. The <strong>Read on load</strong> checkbox changes what is required: with it off, an empty directory is valid and the key is not written (<code>LogicalDialogTest#anUnreadModelWithoutDirectoryStoresNoDirectoryKey</code>), and with it on a directory <em>or</em> a package id satisfies the requirement (<code>LogicalDialogTest#aPackageIdAloneSatisfiesTheSourceRequirement</code>). Empty package fields write no key (<code>anUnsetPackageStoresNoPackageKeys</code>). The dialog offers only <code>packageId</code> and <code>packageVersion</code> of the package properties the driver inherits.</p>
+<h2 id="validation-messages">Validation messages</h2>
+<p>The texts below are copied from the settings classes. "Driver enforces" is the <code>enforcedByDriver</code> flag of the <code>Problem</code>: yes means the driver fails the load for the same configuration; no means the driver would accept it (usually by loading nothing), and the rule exists for the dialog's user. Several rules can apply at once; the dialog shows the first, errors first.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Dialog</th>
+<th>Property</th>
+<th>Severity</th>
+<th>Message</th>
+<th>Driver enforces</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>FHIR</td>
+<td><code>fhirVersion</code></td>
+<td>warning</td>
+<td><code>FHIR version '&lt;v&gt;' is not R4 or R5; the driver uses R4</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIR</td>
+<td><code>serverUrl</code></td>
+<td>error</td>
+<td><code>The server URL is required when the source type is server</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIR</td>
+<td><code>serverUrl</code></td>
+<td>error</td>
+<td><code>The server URL must be an http or https URL</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIR</td>
+<td><code>resourceTypes</code></td>
+<td>warning</td>
+<td><code>Resource type '&lt;t&gt;' is empty or has surrounding spaces; the driver does not trim, so the server is asked for it literally</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>FHIR</td>
+<td><code>sourceType</code></td>
+<td>warning</td>
+<td><code>Source type '&lt;s&gt;' is neither file nor server; the driver reads the directory</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>FHIR</td>
+<td><code>directory</code></td>
+<td>error</td>
+<td><code>The directory is required when the source type is file</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>Conformance</td>
+<td><code>fhirVersion</code></td>
+<td>error</td>
+<td><code>Unsupported FHIR version '&lt;v&gt;': expected R4 or R5</code></td>
+<td>yes</td>
+</tr>
+<tr class="even">
+<td>Conformance</td>
+<td><code>conformanceDirectory</code></td>
+<td>error</td>
+<td><code>At least one source is required: a directory, a package file, a package id or a list of package ids</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>Conformance</td>
+<td><code>terminologyServer</code></td>
+<td>error</td>
+<td><code>The terminology server must be an http or https URL</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>Conformance</td>
+<td><code>packageVersion</code></td>
+<td>warning</td>
+<td><code>The package version is ignored without a package id</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>Conformance</td>
+<td><code>generateSnapshots</code></td>
+<td>warning</td>
+<td><code>Snapshots are generated without the base specification: the load fails for a profile whose base is not among the loaded resources</code></td>
+<td>no (the load does fail in that case, but not for this combination alone)</td>
+</tr>
+<tr class="even">
+<td>Logical</td>
+<td><code>fhirVersion</code></td>
+<td>warning</td>
+<td><code>FHIR version '&lt;v&gt;' is not R4 or R5; the driver uses R4</code></td>
+<td>no</td>
+</tr>
+<tr class="odd">
+<td>Logical</td>
+<td><code>logicalModelDirectory</code></td>
+<td>error</td>
+<td><code>A logical model directory or a package id is required when the model is read on load</code></td>
+<td>no</td>
+</tr>
+<tr class="even">
+<td>Logical</td>
+<td><code>packageVersion</code></td>
+<td>warning</td>
+<td><code>The package version is ignored without a package id</code></td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p>Details that matter:</p>
+<ul>
+<li>A URL passes if it parses as an absolute <code>http</code> or <code>https</code> URI with a non-empty host. <code>localhost:8080/fhir</code> fails (no scheme), which is the case in the FHIR error screenshot.</li>
+<li>Blank entries in <code>packageIds</code> count as no source, because the driver skips them.</li>
+<li>The dialog does not check that a directory or package file exists, because the driver's resolver is only available at launch. A missing directory fails the conformance load (<code>Conformance directory does not exist or is not a directory: &lt;path&gt;</code>) and silently gives an empty model for <code>FHIR</code> and <code>FHIRLogicalModel</code>.</li>
+<li>The Conformance <code>fhirVersion</code> row is the only rule the driver itself enforces. In practice the read-only combo cannot produce an unsupported value; it appears only for a value carried in from an existing configuration.</li>
+</ul>
+<h2 id="browse-workspace-stores-a-disk-location">Browse Workspace stores a disk location</h2>
+<p><strong>Browse Workspace...</strong> opens Epsilon's workspace picker (<em>Directories in the workspace</em> or <em>Files in the workspace</em>, filtered to <code>*.tgz</code> for the package file). After you pick a resource the dialog stores its location on disk, for example <code>/home/user/ws/project/models</code>, not the workspace path <code>/project/models</code>. <strong>Browse File System...</strong> opens the platform directory or file chooser, starting in the current value when that is an existing directory (or the parent of the current file), and stores the chosen path as is.</p>
+<p>Reason (from <code>DialogSupport.workspaceLocation</code>): <code>FhirModel</code> and <code>FhirLogicalModelDriver</code> open the path as a <code>java.io.File</code> without the path resolver, and <code>FhirConformanceModel</code> skips the resolver for any path <code>File.isAbsolute()</code> accepts, which on Linux and macOS includes <code>/project/folder</code>. A workspace path would therefore not load; the disk location always does. The consequence is that a launch configuration produced this way is machine-specific: the stored path is absolute. See <a href="../foundations/configuration-reference.html#paths">Paths</a>.</p>
+<p>If the picked resource has no location (for example a resource that is not backed by the file system), the field is left unchanged.</p>
+<h2 id="f1-help">F1 help</h2>
+<p>Each dialog sets a help context on its shell and its content area, so F1 and the <code>?</code> button open the matching page of the Eclipse help. The contexts are defined in the documentation bundle's <code>contexts.xml</code>:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Dialog</th>
+<th>Context id</th>
+<th>Help page</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>FHIR</td>
+<td><code>org.eclipse.epsilon.emc.fhir.doc.fhir_dialog</code></td>
+<td><code>html/dialog-fhir.html</code></td>
+</tr>
+<tr class="even">
+<td>Conformance</td>
+<td><code>org.eclipse.epsilon.emc.fhir.doc.conformance_dialog</code></td>
+<td><code>html/dialog-conformance.html</code></td>
+</tr>
+<tr class="odd">
+<td>Logical Model</td>
+<td><code>org.eclipse.epsilon.emc.fhir.doc.logical_dialog</code></td>
+<td><code>html/dialog-logical.html</code></td>
+</tr>
+</tbody>
+</table>
+<p>The pages live in <code>bundles/org.eclipse.epsilon.emc.fhir.doc/html/</code>. <code>HelpContextTest#eachDialogNamesAContextTheDocBundleDefines</code> checks that each dialog names a context that the bundle defines, that the context has a description and exactly one topic, and that the page is packaged. This page and the help pages describe the same dialogs; the help pages are the in-IDE version, this one is for reading outside the IDE.</p>
+<h2 id="regenerate-the-screenshots">Regenerate the screenshots</h2>
+<p>The dialog images (<code>images/*-default.png</code>, <code>-filled.png</code>, <code>-error.png</code>) are generated, not drawn. They are copies of <code>bundles/org.eclipse.epsilon.emc.fhir.doc/html/images/dialogs/</code>; the two IDE images (<code>model-type-picker.png</code>, <code>launch-configuration-models.png</code>) are copies of <code>html/images/ide/</code>, which are taken by hand with <code>xdotool</code> under Xvfb and are not generated. After regenerating, copy the files again into <code>docs/foundations/images/</code>.</p>
+<p>The generator is <code>ScreenshotGenerator</code> in <code>tests/org.eclipse.epsilon.emc.fhir.ui</code>. From the repository root, with Maven 3.9 and a display (Xvfb is enough), as given in <code>bundles/org.eclipse.epsilon.emc.fhir.doc/README.md</code>:</p>
+<pre class="sh"><code>xvfb-run -a -s &quot;-screen 0 1600x1200x24&quot; \
+  mvn -B -Pui-tests verify -pl tests/org.eclipse.epsilon.emc.fhir.ui -am \
+  -Dfhir.ui.includes=&#39;**/*Generator.class&#39; \
+  -Dfhir.screenshot.dir=&quot;$PWD/bundles/org.eclipse.epsilon.emc.fhir.doc/html/images/dialogs&quot;</code></pre>
+<ul>
+<li><code>-Pui-tests</code> adds the UI test module to the reactor; it is not in the default build because it needs a display.</li>
+<li><code>-Dfhir.ui.includes</code> selects the generator instead of the UI tests.</li>
+<li>Without <code>-Dfhir.screenshot.dir</code> the images go to <code>tests/org.eclipse.epsilon.emc.fhir.ui/target/screenshots</code>.</li>
+<li>The generator fails if a dialog no longer opens at the size recorded in it, or if a picture is blank. Look at the PNGs before committing.</li>
+</ul>
+<p>The UI tests that assert behaviour run with <code>xvfb-run -a mvn -B -Pui-tests verify -pl tests/org.eclipse.epsilon.emc.fhir.ui -am</code>. I did not run either command while writing this page.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a>: all properties, interplay rules, Ant and Java.</li>
+<li><a href="../foundations/conformance-operations.html">Conformance operations</a> and <a href="../foundations/validation-and-terminology.html">Validation and terminology</a>.</li>
+<li>Help pages in the documentation bundle: <code>../../bundles/org.eclipse.epsilon.emc.fhir.doc/html/dialog-fhir.html</code>, <code>dialog-conformance.html</code>, <code>dialog-logical.html</code>.</li>
+<li><a href="../views/development-view.html">Development view</a> for the <code>dt</code> and <code>ui</code> test bundles.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The dialogs and their screenshots were not re-taken for this page; the screenshots are the committed ones, and the field list was read from the dialog source and checked against the screenshots.</li>
+<li>A configuration made with <strong>Browse Workspace...</strong> stores an absolute disk path, so it does not move between machines. Whether the drivers should accept workspace paths through the launch's resolver is not decided anywhere I found.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/configuration-dialogs.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

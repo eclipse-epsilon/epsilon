@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.eclipse.epsilon</groupId>
+    <artifactId>tests</artifactId>
+    <version>2.10.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>org.eclipse.epsilon.emc.fhir.osgi.test</artifactId>
+  <packaging>eclipse-test-plugin</packaging>
+
+  <!-- JUnit 5 tests that run inside Equinox against the FHIR EMC bundles as packaged. They catch
+       manifest, Bundle-ClassPath, Import/Export-Package and plugin.xml mistakes that the plain
+       unit tests of the driver bundles cannot. No display needed. They read FHIR packages from
+       ~/.fhir/packages: see tests/org.eclipse.epsilon.emc.fhir.test/scripts/populate-fhir-package-cache.sh -->
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.eclipse.tycho</groupId>
+        <artifactId>tycho-surefire-plugin</artifactId>
+        <version>${tycho.version}</version>
+        <configuration>
+          <useUIHarness>false</useUIHarness>
+          <includes>
+            <include>**/*Test.class</include>
+          </includes>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

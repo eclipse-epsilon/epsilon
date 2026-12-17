@@ -1,0 +1,179 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "http://example.org/StructureDefinition/Screening",
+  "name": "Screening",
+  "status": "active",
+  "kind": "logical",
+  "abstract": false,
+  "type": "http://example.org/StructureDefinition/Screening",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [ {
+      "id": "Screening",
+      "path": "Screening",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Base",
+        "min": 0,
+        "max": "*"
+      }
+    }, {
+      "id": "Screening.outcome",
+      "path": "Screening.outcome",
+      "short": "Outcome",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Screening.outcome",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "required",
+        "valueSet": "http://example.org/ValueSet/outcome"
+      }
+    }, {
+      "id": "Screening.method",
+      "path": "Screening.method",
+      "short": "Method",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Screening.method",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "extensible",
+        "valueSet": "http://example.org/ValueSet/method"
+      }
+    }, {
+      "id": "Screening.site",
+      "path": "Screening.site",
+      "short": "Site",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Screening.site",
+        "min": 0,
+        "max": "*"
+      },
+      "type": [ {
+        "code": "Coding"
+      } ],
+      "binding": {
+        "strength": "preferred",
+        "valueSet": "http://example.org/ValueSet/site"
+      }
+    }, {
+      "id": "Screening.reason",
+      "path": "Screening.reason",
+      "short": "Reason",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Screening.reason",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "example",
+        "valueSet": "http://example.org/ValueSet/reason"
+      }
+    }, {
+      "id": "Screening.comment",
+      "path": "Screening.comment",
+      "short": "Comment",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Screening.comment",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "string"
+      } ]
+    } ]
+  },
+  "differential": {
+    "element": [ {
+      "id": "Screening",
+      "path": "Screening",
+      "min": 0,
+      "max": "*"
+    }, {
+      "id": "Screening.outcome",
+      "path": "Screening.outcome",
+      "short": "Outcome",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "required",
+        "valueSet": "http://example.org/ValueSet/outcome"
+      }
+    }, {
+      "id": "Screening.method",
+      "path": "Screening.method",
+      "short": "Method",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "extensible",
+        "valueSet": "http://example.org/ValueSet/method"
+      }
+    }, {
+      "id": "Screening.site",
+      "path": "Screening.site",
+      "short": "Site",
+      "min": 0,
+      "max": "*",
+      "type": [ {
+        "code": "Coding"
+      } ],
+      "binding": {
+        "strength": "preferred",
+        "valueSet": "http://example.org/ValueSet/site"
+      }
+    }, {
+      "id": "Screening.reason",
+      "path": "Screening.reason",
+      "short": "Reason",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "example",
+        "valueSet": "http://example.org/ValueSet/reason"
+      }
+    }, {
+      "id": "Screening.comment",
+      "path": "Screening.comment",
+      "short": "Comment",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "string"
+      } ]
+    } ]
+  }
+}

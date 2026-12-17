@@ -1,0 +1,189 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "https://tadpole.aehrc.csiro.au/fhir/logical-models/TaskLifecycle",
+  "name": "TaskLifecycle",
+  "title": "TaskLifecycle",
+  "status": "draft",
+  "description": "Tadpole-style state machine: every state and transition is its own root, no wrapper element",
+  "mapping": [ {
+    "identity": "tadpole-transition-ref",
+    "name": "Tadpole transition source/target reference"
+  } ],
+  "kind": "logical",
+  "abstract": false,
+  "type": "https://tadpole.aehrc.csiro.au/fhir/logical-models/TaskLifecycle",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [ {
+      "id": "TaskLifecycle.init",
+      "path": "TaskLifecycle.init",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.init",
+        "min": 0,
+        "max": "1"
+      }
+    }, {
+      "id": "TaskLifecycle.open",
+      "path": "TaskLifecycle.open",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.open",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "TaskLifecycle.open.waiting",
+      "path": "TaskLifecycle.open.waiting",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.open.waiting",
+        "min": 0,
+        "max": "1"
+      }
+    }, {
+      "id": "TaskLifecycle.open.running",
+      "path": "TaskLifecycle.open.running",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.open.running",
+        "min": 0,
+        "max": "1"
+      }
+    }, {
+      "id": "TaskLifecycle.done",
+      "path": "TaskLifecycle.done",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.done",
+        "min": 0,
+        "max": "1"
+      }
+    }, {
+      "id": "TaskLifecycle.cancelled",
+      "path": "TaskLifecycle.cancelled",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.cancelled",
+        "min": 0,
+        "max": "1"
+      }
+    }, {
+      "id": "TaskLifecycle.start",
+      "path": "TaskLifecycle.start",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.start",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "BackboneElement"
+      } ],
+      "mapping": [ {
+        "identity": "tadpole-transition-ref",
+        "map": "source:TaskLifecycle.init"
+      }, {
+        "identity": "tadpole-transition-ref",
+        "map": "target:TaskLifecycle.open"
+      } ]
+    }, {
+      "id": "TaskLifecycle.cancel",
+      "path": "TaskLifecycle.cancel",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "TaskLifecycle.cancel",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "BackboneElement"
+      } ],
+      "mapping": [ {
+        "identity": "tadpole-transition-ref",
+        "map": "source:TaskLifecycle.open"
+      }, {
+        "identity": "tadpole-transition-ref",
+        "map": "target:TaskLifecycle.cancelled"
+      } ]
+    } ]
+  },
+  "differential": {
+    "element": [ {
+      "id": "TaskLifecycle.init",
+      "path": "TaskLifecycle.init",
+      "min": 0,
+      "max": "1"
+    }, {
+      "id": "TaskLifecycle.open",
+      "path": "TaskLifecycle.open",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "TaskLifecycle.open.waiting",
+      "path": "TaskLifecycle.open.waiting",
+      "min": 0,
+      "max": "1"
+    }, {
+      "id": "TaskLifecycle.open.running",
+      "path": "TaskLifecycle.open.running",
+      "min": 0,
+      "max": "1"
+    }, {
+      "id": "TaskLifecycle.done",
+      "path": "TaskLifecycle.done",
+      "min": 0,
+      "max": "1"
+    }, {
+      "id": "TaskLifecycle.cancelled",
+      "path": "TaskLifecycle.cancelled",
+      "min": 0,
+      "max": "1"
+    }, {
+      "id": "TaskLifecycle.start",
+      "path": "TaskLifecycle.start",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "BackboneElement"
+      } ],
+      "mapping": [ {
+        "identity": "tadpole-transition-ref",
+        "map": "source:TaskLifecycle.init"
+      }, {
+        "identity": "tadpole-transition-ref",
+        "map": "target:TaskLifecycle.open"
+      } ]
+    }, {
+      "id": "TaskLifecycle.cancel",
+      "path": "TaskLifecycle.cancel",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "BackboneElement"
+      } ],
+      "mapping": [ {
+        "identity": "tadpole-transition-ref",
+        "map": "source:TaskLifecycle.open"
+      }, {
+        "identity": "tadpole-transition-ref",
+        "map": "target:TaskLifecycle.cancelled"
+      } ]
+    } ]
+  }
+}

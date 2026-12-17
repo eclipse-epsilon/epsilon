@@ -1,0 +1,14 @@
+{
+  "resourceType": "CodeSystem",
+  "url": "http://hl7.org/fhir/administrative-gender",
+  "name": "AdministrativeGender",
+  "title": "Administrative Gender Code System",
+  "status": "active",
+  "content": "complete",
+  "concept": [
+    {"code": "male", "display": "Male", "definition": "Male"},
+    {"code": "female", "display": "Female", "definition": "Female"},
+    {"code": "other", "display": "Other", "definition": "Other"},
+    {"code": "unknown", "display": "Unknown", "definition": "Unknown"}
+  ]
+}

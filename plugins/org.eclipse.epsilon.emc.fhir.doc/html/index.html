@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>fhir-emc documentation - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="help.css">
+</head>
+<body>
+<h1 id="fhir-emc-documentation">fhir-emc documentation</h1>
+<p>fhir-emc is a family of Epsilon model drivers that expose FHIR resources and conformance artefacts (StructureDefinition, ValueSet, CodeSystem and so on) to EOL, EVL, ETL and EGL. The scripts work on live HAPI FHIR objects, so the FHIR library's own validator, snapshot generator and FHIRPath engine operate on exactly the objects the scripts see. There are three model types: <code>FHIR</code> for instances, <code>FHIRConformance</code> for definitions, and <code>FHIRLogicalModel</code> for authored logical models.</p>
+<h2 id="who-this-is-for">Who this is for</h2>
+<p>Epsilon users and contributors who know model-driven engineering (metamodels, EOL) but may not know HAPI or FHIR internals. FHIR people new to Epsilon will find the glossary in <a href="philosophy/concepts.html">Concepts</a> useful.</p>
+<h2 id="reading-path">Reading path</h2>
+<ol type="1">
+<li><strong>Philosophy.</strong> Why the drivers are built the way they are. Start with the <a href="philosophy/index.html">overview</a>.</li>
+<li><strong>Views.</strong> What the system looks like from five angles: context, logical structure, run time, development, and use cases. Start with the <a href="views/index.html">views overview</a>.</li>
+<li><strong>Foundations.</strong> The precise reference: installation, configuration, every operation, headless use, troubleshooting, and how to change the code. Start with the <a href="foundations/index.html">foundations overview</a>, which gives an order for script authors, build engineers and contributors.</li>
+</ol>
+<h2 id="table-of-contents">Table of contents</h2>
+<h3 id="philosophy">Philosophy</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Page</th>
+<th>What it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="philosophy/index.html">Overview</a></td>
+<td>Why conformance artefacts are live HAPI objects instead of a second metamodel</td>
+</tr>
+<tr class="even">
+<td><a href="philosophy/design-principles.html">Design principles</a></td>
+<td>The rules the conformance driver follows, and where each decision is recorded</td>
+</tr>
+<tr class="odd">
+<td><a href="philosophy/three-views-of-fhir.html">Three views of FHIR</a></td>
+<td>Instance, Conformance and Logical: why each has its own model type</td>
+</tr>
+<tr class="even">
+<td><a href="philosophy/three-drivers.html">Three drivers</a></td>
+<td>Which driver to use for which job</td>
+</tr>
+<tr class="odd">
+<td><a href="philosophy/concepts.html">Concepts</a></td>
+<td>Glossary of Epsilon and FHIR terms as fhir-emc uses them</td>
+</tr>
+</tbody>
+</table>
+<h3 id="views">Views</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Page</th>
+<th>What it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="views/index.html">Views overview</a></td>
+<td>What "view" means here and how to choose one</td>
+</tr>
+<tr class="even">
+<td><a href="views/scenario-view.html">Scenario view</a></td>
+<td>What are the drivers for?</td>
+</tr>
+<tr class="odd">
+<td><a href="views/context-view.html">Context view</a></td>
+<td>What surrounds the drivers, and what needs the network?</td>
+</tr>
+<tr class="even">
+<td><a href="views/logical-view.html">Logical view</a></td>
+<td>Which bundles and classes exist, and what is each responsible for?</td>
+</tr>
+<tr class="odd">
+<td><a href="views/process-view.html">Process view</a></td>
+<td>What happens at run time, and what is computed lazily?</td>
+</tr>
+<tr class="even">
+<td><a href="views/development-view.html">Development view</a></td>
+<td>How is it laid out, built, packaged and tested?</td>
+</tr>
+</tbody>
+</table>
+<h3 id="foundations">Foundations</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Page</th>
+<th>What it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="foundations/index.html">Overview</a></td>
+<td>Which page answers which question; reading order per role</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/installation.html">Installation</a></td>
+<td>What is needed, and how to install into an IDE, a headless runtime or a checkout</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/getting-started.html">Getting started</a></td>
+<td>One tutorial per model type</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/configuration-reference.html">Configuration reference</a></td>
+<td>Every model property, its default and effect</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/configuration-dialogs.html">Configuration dialogs</a></td>
+<td>Dialog fields, enablement rules and messages</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/instance-driver.html">Instance driver</a></td>
+<td>How <code>FHIR</code> models load, expose and store resources</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/conformance-operations.html">Conformance operations</a></td>
+<td>Every <code>FHIRConformance</code> operation with errors and examples</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/validation-and-terminology.html">Validation and terminology</a></td>
+<td>The validation chain, snapshots, expansion and validation</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/logical-driver.html">Logical driver</a></td>
+<td>Reading, authoring and exporting logical models</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/migration-from-ecore.html">Migration from Ecore</a></td>
+<td>Moving scripts from the old Ecore conformance model to HAPI objects</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a></td>
+<td>Moving scripts from the old Ecore logical model to HAPI objects</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/ant-and-headless.html">Ant and headless</a></td>
+<td>Running under Ant, in CI and on a plain JVM</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/troubleshooting.html">Troubleshooting</a></td>
+<td>Error messages and silent symptoms, with causes</td>
+</tr>
+<tr class="even">
+<td><a href="foundations/developer-guide.html">Developer guide</a></td>
+<td>Build, test, CI and the OpenSpec workflow</td>
+</tr>
+<tr class="odd">
+<td><a href="foundations/extending.html">Extending</a></td>
+<td>Recipes for the five common changes</td>
+</tr>
+</tbody>
+</table>
+<h3 id="other-material-in-the-repository">Other material in the repository</h3>
+<ul>
+<li><span class="repo">README</span> (<code>README.md</code>): configuration tables, validation operations, migration from the old Ecore model.</li>
+<li><span class="repo">openspec/</span>: proposals, designs and specs that record decisions.</li>
+<li><span class="repo">examples/</span>: runnable example projects.</li>
+</ul>
+<p class="generated">Generated from <code>docs/index.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

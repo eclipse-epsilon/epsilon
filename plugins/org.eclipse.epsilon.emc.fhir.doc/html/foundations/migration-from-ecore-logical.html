@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Migrating from the Ecore logical model - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="migrating-from-the-ecore-logical-model">Migrating from the Ecore logical model</h1>
+<p>This page is the migration table for scripts written against the old Ecore-backed <code>FHIRLogicalModel</code> driver (<code>LogicalModel</code>, <code>ElementNode</code>, <code>TypeRef</code>, ... of the metamodel bundle <code>org.eclipse.epsilon.emc.fhir.logical.metamodel</code>). The driver now holds its logical models as live HAPI objects: a logical model is a <code>StructureDefinition</code> with <code>kind=logical</code>, an element node is an <code>ElementDefinition</code> of such a definition. The metamodel bundle, <code>FhirLogicalModel.ecore</code>/<code>.genmodel</code>/<code>.xcore</code> and the <code>PathComputationAdapter</code> are removed. The model type name <code>FHIRLogicalModel</code> and its properties (<code>logicalModelDirectory</code>, <code>fhirVersion</code>, <code>readOnLoad</code>) are unchanged, as are the type names <code>LogicalModel</code> and <code>ElementNode</code>.</p>
+<p>The conformance driver went through the same change; its table is <a href="../foundations/migration-from-ecore.html">Migration from Ecore</a>. The conformance table is the reference for the HAPI side that both drivers share.</p>
+<p><strong>How this page was checked.</strong> The "New" columns were run on 2026-10-16, on R4, with EOL snippets against <code>FhirLogicalModelDriver</code> (plain JVM, <code>EolModule</code>, the contributors <code>LogicalModelAuthoring</code>, <code>ConformanceAuthoring</code> and <code>ConformanceOperationContributor</code> registered by hand), and against the code of the two bundles. The "Old" columns come from the former driver's code and documentation and from its <span class="repo">tests and example scripts</span> (<code>examples/logical-model-from-csv/README.md</code>). The probes were not repeated on R5; the repository's tests run the authoring, store and golden cases on R4 and R5, and the only difference to expect is that the HAPI classes are the R5 ones.</p>
+<h2 id="contents">Contents</h2>
+<ul>
+<li><a href="#what-stays-the-same">What stays the same</a></li>
+<li><a href="#reading-hapi-values">Reading HAPI values</a></li>
+<li><a href="#types">Types</a></li>
+<li><a href="#navigation">Navigation</a></li>
+<li><a href="#authoring">Authoring</a></li>
+<li><a href="#behaviour-changes">Behaviour changes</a></li>
+<li><a href="#java">Java</a></li>
+<li><a href="#example">Example</a></li>
+</ul>
+<h2 id="what-stays-the-same">What stays the same</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>&lt;epsilon.loadModel type="FHIRLogicalModel"&gt;</code> and the parameters <code>logicalModelDirectory</code>, <code>fhirVersion</code>, <code>readOnLoad</code></td>
+<td><code>readOnLoad=false</code> is still an empty ETL target. Any <code>fhirVersion</code> other than <code>R5</code> is still <code>R4</code>.</td>
+</tr>
+<tr class="even">
+<td><code>LogicalModel.allInstances()</code>, <code>ElementNode.allInstances()</code></td>
+<td>Same type names (aliases): <code>LogicalModel</code> is every loaded <code>StructureDefinition</code> with <code>kind=logical</code>, <code>ElementNode</code> every <code>ElementDefinition</code> of one. <code>StructureDefinition</code> and <code>ElementDefinition</code> are types of the model as well, and <code>lm.isKindOf(StructureDefinition)</code> is true.</td>
+</tr>
+<tr class="odd">
+<td><code>new Target!LogicalModel</code></td>
+<td>Creates a <code>kind=logical</code> definition (<code>derivation=specialization</code>, <code>baseDefinition</code> is <code>http://hl7.org/fhir/StructureDefinition/Base</code>, <code>status=draft</code>) in the model. Assigning <code>url</code> also sets <code>type</code> to the url.</td>
+</tr>
+<tr class="even">
+<td><code>elem.children</code>, <code>elem.parent</code>, <code>elem.path</code>, <code>elem.name</code>, <code>lm.rootElements</code></td>
+<td>Same names (see <a href="#reading-hapi-values">reading HAPI values</a> for the type of <code>path</code>). <code>children</code> and <code>parent</code> are computed from the paths. <code>rootElements</code> is computed too.</td>
+</tr>
+<tr class="odd">
+<td><code>elem.addChild(name, typeCode, min, max)</code>, <code>elem.addBackbone(name, min, max)</code>, <code>elem.addMapping(identity, map)</code>, <code>elem.bindTo(valueSetUri, strength)</code>, <code>lm.declareMappingIdentity(identity, uri, name)</code>, <code>lm.storeFsh(directory)</code></td>
+<td>Same names and arguments (the details are in <a href="#authoring">authoring</a>).</td>
+</tr>
+<tr class="even">
+<td><code>driver.store()</code>, <code>driver.store(directory)</code>, <code>driver.storeFsh(directory)</code></td>
+<td>Same signatures. FSH output is byte-identical for the golden corpus (R4 and R5).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="reading-hapi-values">Reading HAPI values</h2>
+<p>The Ecore attributes were Java strings, integers and enums. The HAPI properties are HAPI primitives, and EOL's <code>=</code> and <code>&gt;=</code> do not treat a HAPI primitive as the plain value. Verified:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Expression</th>
+<th>Value</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>elem.path = "X.code"</code></td>
+<td><code>false</code></td>
+<td><code>elem.path</code> is a <code>StringType</code>. <code>elem.path.value = "X.code"</code> and <code>elem.getPath() = "X.code"</code> are <code>true</code>.</td>
+</tr>
+<tr class="even">
+<td><code>elem.name = "code"</code></td>
+<td><code>true</code></td>
+<td><code>name</code> is the computed last path segment, a plain string.</td>
+</tr>
+<tr class="odd">
+<td><code>lm.name = "X"</code></td>
+<td><code>false</code></td>
+<td><code>lm.name</code> is a <code>StringType</code>; <code>lm.getName() = "X"</code> and <code>lm.name.value = "X"</code> are <code>true</code>.</td>
+</tr>
+<tr class="even">
+<td><code>elem.min &gt;= 0</code></td>
+<td><code>false</code> for 0</td>
+<td><code>elem.min</code> is an <code>UnsignedIntType</code>. Use <code>elem.getMin() &gt;= 0</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>elem.max</code></td>
+<td><code>StringType</code></td>
+<td><code>elem.getMax()</code> is a string, <code>"*"</code> or a number as text.</td>
+</tr>
+<tr class="even">
+<td><code>lm.url</code>, <code>lm.status</code></td>
+<td><code>UriType</code>, <code>Enumeration</code></td>
+<td>They print as <code>UriType[...]</code> and <code>Enumeration[draft]</code> when concatenated with a string. Use <code>lm.getUrl()</code> and <code>lm.getStatus().toCode()</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>lm.title</code>, <code>elem.short</code></td>
+<td><code>StringType</code></td>
+<td>Concatenates as the text, but compares like <code>name</code>.</td>
+</tr>
+<tr class="even">
+<td><code>lm.version</code>, <code>lm.purpose</code>, <code>elem.comment</code></td>
+<td><code>null</code> when not set</td>
+<td>As before.</td>
+</tr>
+<tr class="odd">
+<td><code>elem.mustSupport</code>, <code>elem.isModifier</code>, <code>lm.abstract</code></td>
+<td><code>Boolean</code>, <code>false</code> when unset</td>
+<td>Booleans read as plain Booleans, so predicates work.</td>
+</tr>
+</tbody>
+</table>
+<p>The rule that avoids all of these: <strong>read primitives through the HAPI getter</strong> (<code>getName()</code>, <code>getUrl()</code>, <code>getMin()</code>, <code>getMax()</code>, <code>getShort()</code>, <code>getDefinition()</code>, <code>getStatus().toCode()</code>), which returns a plain Java value, and use the property syntax (<code>lm.name = "X"</code>) for assignment, where a string is converted for you. <code>elem.hasShort()</code>, <code>elem.hasDefinition()</code> and <code>elem.hasBinding()</code> replace the old <code>&lt;&gt; null</code> tests.</p>
+<h2 id="types">Types</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Old</th>
+<th>New</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>LogicalModel</code></td>
+<td><code>LogicalModel</code> (alias of <code>StructureDefinition</code> with <code>kind=logical</code>)</td>
+<td>HAPI R4 or R5 <code>StructureDefinition</code>, per <code>fhirVersion</code>.</td>
+</tr>
+<tr class="even">
+<td><code>ElementNode</code></td>
+<td><code>ElementNode</code> (alias of <code>ElementDefinition</code> of a logical model)</td>
+<td><code>ElementDefinition.allInstances()</code> and <code>ElementNode.allInstances()</code> give the same elements for a model that holds only logical models.</td>
+</tr>
+<tr class="odd">
+<td><code>TypeRef</code>, <code>BindingRef</code>, <code>MappingDeclaration</code>, <code>MappingTarget</code>, <code>ConstraintDef</code>, <code>SlicingInfo</code></td>
+<td>no type</td>
+<td>Reach the values by navigation (the <a href="#navigation">table below</a>). <code>TypeRef.allInstances()</code> is "Undefined variable, type or model".</td>
+</tr>
+<tr class="even">
+<td><code>PublicationStatus</code>, <code>BindingStrength</code> (enums)</td>
+<td>no type</td>
+<td><code>Target!PublicationStatus#active</code> is gone; assign the code: <code>lm.status = "active"</code>.</td>
+</tr>
+<tr class="odd">
+<td>EMF API on the objects (<code>eContainer()</code>, <code>eAllContents()</code>, <code>eClass()</code>)</td>
+<td>none</td>
+<td>The objects are HAPI objects; there is no EMF container. Use <code>children</code>, <code>parent</code> and <code>rootElements</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="navigation">Navigation</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Old (Ecore)</th>
+<th>New (HAPI)</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>LogicalModel</td>
+<td><code>model.name</code>, <code>.url</code>, <code>.title</code>, <code>.description</code>, <code>.version</code></td>
+<td><code>lm.getName()</code>, <code>.getUrl()</code>, <code>.getTitle()</code>, <code>.getDescription()</code>, <code>.getVersion()</code></td>
+<td>Property syntax (<code>lm.name</code>) works but returns a HAPI primitive, see <a href="#reading-hapi-values">reading HAPI values</a>.</td>
+</tr>
+<tr class="even">
+<td>LogicalModel</td>
+<td><code>model.status</code> (enum <code>PublicationStatus</code>)</td>
+<td><code>lm.getStatus().toCode()</code></td>
+<td>A new model is <code>draft</code>.</td>
+</tr>
+<tr class="odd">
+<td>LogicalModel</td>
+<td><code>model.abstract_</code></td>
+<td><code>lm.getAbstract()</code> (<code>lm.abstract</code>)</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>LogicalModel</td>
+<td><code>model.rootElements</code></td>
+<td><code>lm.rootElements</code></td>
+<td>Computed, read only. <strong><code>lm.rootElements.add(root)</code> no longer has an effect</strong>: it returns <code>true</code> and the model is unchanged (verified, an unattached node is not added). Create roots with <code>lm.addRoot(...)</code>.</td>
+</tr>
+<tr class="odd">
+<td>LogicalModel</td>
+<td><code>model.mappingDeclarations</code></td>
+<td><code>lm.getMapping()</code> (<code>lm.mapping</code>)</td>
+<td>Entries have <code>identity</code>, <code>uri</code>, <code>name</code>: <code>decl.getIdentity()</code>, <code>getUri()</code>, <code>getName()</code>.</td>
+</tr>
+<tr class="even">
+<td>LogicalModel</td>
+<td><code>model.baseModel</code></td>
+<td><code>lm.baseDefinition.resolve()</code></td>
+<td>The old reference was never populated, so it was always <code>null</code>. Now: <code>null</code> when the base is not loaded (always so for <code>Base</code>); guard with <code>lm.hasBaseDefinition()</code>.</td>
+</tr>
+<tr class="odd">
+<td>LogicalModel</td>
+<td><code>model.purpose</code></td>
+<td><code>lm.purpose</code></td>
+<td>The first root element's <code>note-purpose</code> extension. Now stored and reloaded, see <a href="#behaviour-changes">behaviour changes</a>.</td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.path</code>, <code>elem.name</code></td>
+<td><code>elem.getPath()</code>, <code>elem.name</code></td>
+<td><code>name</code> is still the part of the path after the last dot, a plain string.</td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>elem.min</code>, <code>elem.max</code></td>
+<td><code>elem.getMin()</code>, <code>elem.getMax()</code></td>
+<td><code>getMax()</code> is a string.</td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.short_</code></td>
+<td><code>elem.getShort()</code> (<code>elem.short</code>)</td>
+<td><code>short_</code> is no longer a property: reading or assigning it is an error ("No settable property 'short_'" on assignment).</td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>elem.definition</code>, <code>elem.mustSupport</code>, <code>elem.isModifier</code></td>
+<td><code>elem.getDefinition()</code>, <code>elem.getMustSupport()</code>, <code>elem.getIsModifier()</code></td>
+<td>Unset booleans read <code>false</code>.</td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.typeRefs</code>, <code>tr.code</code></td>
+<td><code>elem.getType()</code>, <code>t.getCode()</code> (<code>elem.type.first().code</code> is a string too)</td>
+<td><code>typeRefs</code> is an error now.</td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>tr.profile</code>, <code>tr.targetProfile</code></td>
+<td><code>t.getProfile()</code>, <code>t.getTargetProfile()</code></td>
+<td>Were never loaded by the Ecore driver.</td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.binding &lt;&gt; null</code></td>
+<td><code>elem.hasBinding()</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>elem.binding.valueSetUri</code></td>
+<td><code>elem.getBinding().getValueSet()</code></td>
+<td>A canonical URL string (R4 and R5).</td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.binding.strength</code> (enum), <code>.strength.toString() = "required"</code></td>
+<td><code>elem.getBinding().getStrength().toCode() = "required"</code></td>
+<td><code>strength.toString()</code> is now <code>REQUIRED</code> (upper case): compare <code>toCode()</code>. Guard with <code>getBinding().hasStrength()</code>.</td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>elem.mappings</code>, <code>m.identity</code>, <code>m.map</code></td>
+<td><code>elem.getMapping()</code>, <code>m.getIdentity()</code>, <code>m.getMap()</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.isBackbone</code></td>
+<td><code>elem.isBackbone()</code> (also <code>elem.isBackbone</code>)</td>
+<td>Was a stored flag; now computed: type <code>BackboneElement</code> and has children. A backbone with no children is not a backbone.</td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>elem.comment</code></td>
+<td><code>elem.considerations</code>, alias <code>elem.comment</code></td>
+<td>The <code>note-considerations</code> extension. See <a href="#behaviour-changes">behaviour changes</a>.</td>
+</tr>
+<tr class="even">
+<td>ElementNode</td>
+<td><code>elem.constraints</code>, <code>elem.slicing</code></td>
+<td><code>elem.getConstraint()</code>, <code>elem.getSlicing()</code></td>
+<td>Never loaded or stored by the Ecore driver; the HAPI properties are as in FHIR.</td>
+</tr>
+<tr class="odd">
+<td>ElementNode</td>
+<td><code>elem.children</code>, <code>elem.parent</code></td>
+<td>same</td>
+<td>Computed from the paths: an element is below its nearest <em>present</em> ancestor (<code>A.b.c</code> without <code>A.b</code> is a child of <code>A</code>; the old loader made it a root). <code>parent</code> of a root is <code>null</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="authoring">Authoring</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Old</th>
+<th>New</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>var root = new Target!ElementNode; root.name = n; root.path = n; root.min = 0; root.max = "*"; model.rootElements.add(root);</code></td>
+<td><code>var root = lm.addRoot(n, 0, "*");</code></td>
+<td><code>lm.addRoot()</code> takes the name of the model and <code>0..*</code>. The model must have its <code>name</code> set first. <code>addRoot</code> takes a name, not a path.</td>
+</tr>
+<tr class="even">
+<td><code>elem.children.add(child)</code> with <code>new Target!ElementNode</code></td>
+<td><code>elem.addChild(name, type, min, max)</code> or <code>elem.addBackbone(name, min, max)</code></td>
+<td><code>createInstance("ElementNode")</code> (Java; in EOL <code>new Target!ElementNode</code>) still gives an unattached <code>ElementDefinition</code>, but nothing attaches it, so build elements with the operations.</td>
+</tr>
+<tr class="odd">
+<td>roots of a multi-root model: explicit <code>path</code> assignments, <code>TaskLifecycle.init</code></td>
+<td><code>lm.addChild(name, type, min, max)</code></td>
+<td>On the definition itself, <code>addChild</code> adds <code>&lt;model name&gt;.&lt;name&gt;</code>: a root of a multi-root model (whose prefix is no element), or a child of the bare root if there is one. <code>lm.addElement(path)</code> keeps an explicit path as given.</td>
+</tr>
+<tr class="even">
+<td><code>model.declareMappingIdentity(identity, uri, name)</code></td>
+<td>same</td>
+<td>Returns the definition now (was <code>void</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>elem.bindTo(valueSetUri, strength)</code></td>
+<td>same</td>
+<td>Returns the element now (was <code>void</code>); the operation is the conformance one (<code>ConformanceAuthoring</code>). An unknown strength is an <code>IllegalArgumentException</code> that lists the valid ones; the Ecore driver silently made it <code>required</code>.</td>
+</tr>
+<tr class="even">
+<td><code>elem.addMapping(identity, map)</code></td>
+<td>same</td>
+<td>The conformance operation.</td>
+</tr>
+<tr class="odd">
+<td><code>elem.short_ = "x"</code></td>
+<td><code>elem.short = "x"</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>lm.status = Target!PublicationStatus#active</code></td>
+<td><code>lm.status = "active"</code></td>
+<td>An invalid code is an error (<code>lm.status = "drafft"</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>root.addMapping("note:misuse", text)</code> (logimomo-etl)</td>
+<td><code>root.misuse = text</code></td>
+<td><code>addMapping("note:misuse", text)</code> still works, as an ordinary mapping that is stored and reloaded as a mapping. It is <strong>not</strong> read as <code>misuse</code>.</td>
+</tr>
+<tr class="even">
+<td>(not possible)</td>
+<td><code>url.createLogicalModel(name)</code> or <code>'x'.createLogicalModel(url, name)</code></td>
+<td>A new logical model in the model, as <code>new LogicalModel</code> with url and name set. An EOL operation needs a receiver: <code>createLogicalModel(url, name)</code> with none is "Method createLogicalModel not found", so give it any string.</td>
+</tr>
+<tr class="odd">
+<td>duplicate child names allowed</td>
+<td>a duplicate is an <code>IllegalArgumentException</code> ("addElement: 'Demo.a' already exists ...")</td>
+<td>A script that adds the same child twice now stops.</td>
+</tr>
+<tr class="even">
+<td><code>LogicalModelOperationContributor</code></td>
+<td><code>LogicalModelAuthoring</code>, with <code>ConformanceAuthoring</code> registered next to it</td>
+<td>Headless Ant scripts that need the operations on an Epsilon older than 2.9.0.202610022019 call <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install()</code> first, as for the conformance driver (<a href="../foundations/ant-and-headless.html">Ant and headless</a>).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="behaviour-changes">Behaviour changes</h2>
+<p>Not renames, but things that behave differently on the same input:</p>
+<ul>
+<li><strong>Round trip.</strong> The <code>note-*</code> extensions (<code>considerations</code>, <code>purpose</code>, <code>misuse</code>) are stored by <code>store()</code> and read back; <code>purpose</code> and <code>misuse</code> of a model are the first root element's extension. The Ecore driver dropped them (the misuse text leaked out as a <code>note:misuse</code> mapping). <code>comment</code> and <code>purpose</code> are also HAPI properties: a read returns the note if there is one and otherwise the HAPI value; an assignment always writes the extension.</li>
+<li><strong><code>store()</code> writes the held definitions.</strong> A definition that is its own snapshot (<code>baseDefinition</code> is <code>Base</code> or absent) is written with <code>snapshot</code> and <code>differential</code> holding the same elements. <code>isModifier</code>, element mapping comments and <code>type</code> are kept. A definition derived from another one is written with the author's differential and a snapshot generated by the conformance model; if that cannot be done (the base is not loaded) the differential only is written and a warning is logged.</li>
+<li><strong>Failures are reported.</strong> A file that cannot be written is logged (<code>java.util.logging</code>, SEVERE, with the file and the reason), the other files are still written, and <code>store</code>, <code>store(directory)</code> and <code>storeFsh(directory)</code> return <code>false</code> (before: a stack trace and <code>true</code>). A file that cannot be read or parsed on load is skipped with a WARNING naming it. A missing directory on load is still an empty model, silently.</li>
+<li><strong>Loading.</strong> R4 and R5 are parsed natively (no R5 conversion). <code>.xml</code> files in the directory are read as well as <code>.json</code>.</li>
+<li><strong>Derived models.</strong> Authoring into a model derived from another definition edits its differential, wherever the target element is, and marks the snapshot stale. A model with <code>derivation=specialization</code> (what <code>new LogicalModel</code> makes) names its elements with its own name as prefix; one with <code>derivation=constraint</code> starts with the root name of the nearest loaded base. A <code>derivation=constraint</code> model cannot add an element that is not in its base: the snapshot generator leaves it out, the differential keeps it, and <code>store</code> logs a warning. A derived model keeps its own <code>baseDefinition</code> and <code>derivation</code> (the Ecore driver rewrote them to <code>Base</code> and <code>specialization</code>).</li>
+<li><strong>Adding to a loaded model.</strong> <code>lm.addElement(path)</code> adds to the list the model is read and written from (the snapshot of a loaded model that is its own snapshot), so the element is visible, stored and reloaded; it is no longer lost. A model made with <code>createLogicalModel</code> has no snapshot yet, so its elements are added to its differential (error messages say "in the differential"); <code>store()</code> writes the same elements to both lists, and a model read back has them as its snapshot.</li>
+<li><strong>Element ids.</strong> The tree of elements follows the paths; an <code>id</code> that is not the path (<code>e1</code> for <code>Odd</code>) is ignored for navigation and FSH. Adding below such an element is an error (<code>unknown parent path</code>), because parents are looked up by id.</li>
+<li><strong>FSH.</strong> Unchanged, byte for byte, for the golden corpus. It is generated from the held definition, so for a derived model it prints the differential.</li>
+</ul>
+<h2 id="java">Java</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Old</th>
+<th>New</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FhirLogicalModelDriver extends EmfModel</code> (<code>getResource()</code>, <code>getModelImpl()</code>, EMF API)</td>
+<td><code>FhirLogicalModelDriver extends FhirConformanceModel</code></td>
+<td>No EMF resource.</td>
+</tr>
+<tr class="even">
+<td><code>FhirLogicalFactory</code>, <code>LogicalModelImpl</code>, <code>ElementNodeImpl</code>, ...</td>
+<td>the HAPI classes (<code>org.hl7.fhir.r4.model.StructureDefinition</code> or <code>org.hl7.fhir.r5.model.StructureDefinition</code>)</td>
+<td><code>driver.getAllOfType("LogicalModel")</code> returns them. <code>SdAccess.forObject(o)</code> reads either version the same way.</td>
+</tr>
+<tr class="odd">
+<td><code>logicalModel.getRootElements()</code>, <code>node.getChildren()</code>, <code>node.getParent()</code></td>
+<td><code>driver.rootsOf(sd)</code>, <code>driver.childrenOf(element)</code>, <code>driver.parentOf(element)</code>, <code>driver.isBackbone(element)</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>PathComputationAdapter</code></td>
+<td>none</td>
+<td>Paths are computed when an operation is called.</td>
+</tr>
+<tr class="odd">
+<td><code>FshSerializer(LogicalModel)</code></td>
+<td><code>FshSerializer(driver)</code>, <code>writeToFile(sd, directory)</code></td>
+<td><code>FshExportCli</code> and <code>driver.storeFsh(directory)</code> are unchanged for callers.</td>
+</tr>
+<tr class="even">
+<td><code>FhirLogicalModelLoadTask.createModel(name, properties)</code></td>
+<td>same</td>
+<td>Unchanged, and still not called by the Ant task.</td>
+</tr>
+<tr class="odd">
+<td><code>driver.getLogicalModelDirectory()</code>, <code>setFhirVersion(...)</code>, <code>setReadOnLoad(...)</code></td>
+<td>same</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>the bundle <code>org.eclipse.epsilon.emc.fhir.logical.metamodel</code> and the Ecore package <code>http://hl7.org/fhir/logical/ecore</code></td>
+<td>removed</td>
+<td>A <code>Require-Bundle</code>, <code>Import-Package</code> or <code>epsilon.emf.register</code> of them has to go. The logical bundle itself requires <code>emc.fhir</code>, <code>emc.fhir.conformance</code> and <code>deps</code> and no longer <code>emc.emf</code> or <code>ecore</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="example">Example</h2>
+<p>The DAK rule of <span class="repo"><code>examples/logical-model-from-csv</code></span> (<code>examples/logical-model-from-csv/dak-to-logical-model.etl</code>), before and after (the body of the loop is shortened):</p>
+<pre class="eol"><code>// before (Ecore)
+model.status = Target!PublicationStatus#active;
+model.declareMappingIdentity(&quot;fhir&quot;, &quot;http://hl7.org/fhir&quot;, &quot;FHIR Resource Mapping&quot;);
+var root = new Target!ElementNode;
+root.name = activity;
+root.path = activity;
+root.min = 0;
+root.max = &quot;*&quot;;
+model.rootElements.add(root);
+var elem = root.addChild(label, type, 1, &quot;1&quot;);
+elem.short_ = row.Label;</code></pre>
+<pre class="eol"><code>// after (HAPI)
+lm.status = &quot;active&quot;;
+lm.declareMappingIdentity(&quot;fhir&quot;, &quot;http://hl7.org/fhir&quot;, &quot;FHIR Resource Mapping&quot;);
+var root = lm.addRoot(activity, 0, &quot;*&quot;);
+var elem = root.addChild(label, type, 1, &quot;1&quot;);
+elem.short = row.Label;</code></pre>
+<p>and the EGL, which now reads through the getters:</p>
+<pre class="egl"><code>[%=elem.name%] [%=elem.getMin()%]..[%=elem.getMax()%] [%=elem.getType().first().getCode()%]
+[% if (elem.hasBinding()) { %] from [%=elem.getBinding().getValueSet()%] ([%=elem.getBinding().getStrength().toCode()%])</code></pre>
+<p>The two ETL files, the EGL and the EVL of the example were converted this way. They produce the same FSH, the same console report and the same EVL result as a minimally repaired copy of the Ecore scripts did on the Ecore driver (the unrepaired Ecore scripts did not parse on a current Epsilon; the comparison is described in task 7.4 of <code>openspec/changes/logical-definition-fold-in/tasks.md</code>). Some defects of the example that had nothing to do with Ecore were fixed on the way, because the scripts could not run at all on a current Epsilon: <code>model</code> is a reserved word (the rules used it as a variable), the rules were declared on <code>String</code>, which an ETL rule never matches (they now transform the rows and guard on the first row of a group, so that no model was ever generated before), <code>toLower()</code> is <code>toLowerCase()</code>, the EGL used <code>--</code> comments, which do not parse, and <code>epsilon.egl</code> needs its target directory to exist (<code>build.xml</code> now creates it). The ETL files also install the operation contributors for Epsilon builds that do not discover them in Ant tasks (see <a href="../foundations/ant-and-headless.html">Ant and headless</a>).</p>
+<p class="generated">Generated from <code>docs/foundations/migration-from-ecore-logical.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

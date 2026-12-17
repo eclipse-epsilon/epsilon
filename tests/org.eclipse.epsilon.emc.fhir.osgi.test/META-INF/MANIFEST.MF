@@ -1,0 +1,23 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Epsilon FHIR EMC OSGi Tests
+Bundle-SymbolicName: org.eclipse.epsilon.emc.fhir.osgi.test
+Bundle-Version: 2.10.0.qualifier
+Bundle-Vendor: Eclipse.org
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Automatic-Module-Name: org.eclipse.epsilon.emc.fhir.osgi.test
+Require-Bundle: org.eclipse.epsilon.emc.fhir,
+ org.eclipse.epsilon.emc.fhir.conformance,
+ org.eclipse.epsilon.emc.fhir.logical,
+ org.eclipse.epsilon.emc.fhir.dt,
+ org.eclipse.epsilon.common.dt,
+ org.eclipse.epsilon.emc.fhir.deps,
+ org.eclipse.epsilon.eol.engine,
+ org.eclipse.epsilon.workflow,
+ org.eclipse.ant.core,
+ org.apache.ant,
+ org.eclipse.core.runtime
+Import-Package: com.sun.net.httpserver,
+ org.junit.jupiter.api;version="[5.0.0,6.0.0)",
+ org.junit.jupiter.api.function;version="[5.0.0,6.0.0)",
+ org.opentest4j

@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Configuration reference - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="configuration-reference">Configuration reference</h1>
+<p>A fhir-emc model is configured by a flat set of string properties. This page lists every property of the three model types (<code>FHIR</code>, <code>FHIRConformance</code>, <code>FHIRLogicalModel</code>), what the drivers actually do with each value, and how to set them in the four front ends: the Eclipse launch configuration, Ant, Java, and the configuration dialogs. For why there are three drivers see <a href="../philosophy/three-drivers.html">Three drivers</a>; for the dialogs themselves see <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>.</p>
+<p>All statements below were checked against <code>FhirModel.java</code>, <code>FhirConformanceModel.java</code>, <code>FhirLogicalModelDriver.java</code>, <code>ConformanceLoader.java</code>, <code>ConformanceEngine.java</code>, the <code>dt</code> settings classes and the tests named in the text. Where a statement comes from reading code that no test or run exercises, it says so.</p>
+<h2 id="how-properties-are-read">How properties are read</h2>
+<p>Every driver overrides <code>load(StringProperties, IRelativePathResolver)</code>, calls <code>super.load(...)</code> and then reads its own keys. Three rules of Epsilon's <code>StringProperties</code> apply to all of them (source: <code>org.eclipse.epsilon.common.util.StringProperties</code>, Epsilon checkout):</p>
+<ul>
+<li>An unset key reads as the empty string, not as <code>null</code>. <code>getProperty(key, default)</code> returns the default for an empty value, so <code>fhirVersion=</code> (empty) means the default.</li>
+<li>Key lookup falls back to the upper-case and the lower-case form of the key, so <code>FHIRVERSION</code> and <code>fhirversion</code> find <code>fhirVersion</code>. Other spellings do not.</li>
+<li><code>FhirConformanceModel</code> and <code>FhirLogicalModelDriver</code> parse their booleans with <code>Boolean.parseBoolean</code>: only <code>true</code> (any case) is true; every other non-empty value, for example <code>yes</code> or <code>1</code>, is false, not the default. The Epsilon-level keys <code>readOnLoad</code> and <code>storeOnDisposal</code> use <code>getBooleanProperty</code>, which falls back to the default for anything that is not <code>true</code> or <code>false</code>.</li>
+</ul>
+<h3 id="properties-common-to-all-model-types">Properties common to all model types</h3>
+<p>These are read by Epsilon's <code>Model.load</code>, so all three drivers accept them.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>name</code></td>
+<td>string</td>
+<td>none</td>
+<td>The name scripts use for the model. Set by the dialog, by the <code>name</code> attribute of <code>&lt;epsilon.loadModel&gt;</code>, or by <code>setName</code>.</td>
+</tr>
+<tr class="even">
+<td><code>aliases</code></td>
+<td>comma-separated strings</td>
+<td>none</td>
+<td>Further names for the model; each entry is trimmed.</td>
+</tr>
+<tr class="odd">
+<td><code>readOnLoad</code></td>
+<td>boolean</td>
+<td><code>true</code></td>
+<td>Honoured only by the logical driver. <code>FhirModel</code> and <code>FhirConformanceModel</code> always read on load and ignore it.</td>
+</tr>
+<tr class="even">
+<td><code>storeOnDisposal</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td><code>Model.dispose()</code> calls <code>store()</code> when true. Effective for <code>FHIR</code> and <code>FHIRLogicalModel</code>; for <code>FHIRConformance</code> <code>store()</code> returns <code>false</code>, so it has no effect.</td>
+</tr>
+</tbody>
+</table>
+<p><code>FhirLogicalModelDriver</code> extends <code>FhirConformanceModel</code>, which also reads the conformance properties. Of these the logical driver documents and tests <code>packageId</code> and <code>packageVersion</code> (see <a href="#the-fhirlogicalmodel-model-type">its section</a>); the rest (<code>packageFile</code>, <code>packageIds</code>, <code>resolveDependencies</code>, <code>useBaseSpec</code>, <code>generateSnapshots</code>, <code>terminologyServer</code>) are read as well but are not offered by the dialog and are not tested for this driver.</p>
+<h2 id="the-fhir-model-type">The <code>FHIR</code> model type</h2>
+<p>Class <code>org.eclipse.epsilon.emc.fhir.FhirModel</code>. Loads instances from a directory of files or from a FHIR server into a flat list of top-level HAPI resources.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Required</th>
+<th>Meaning and limitations</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fhirVersion</code></td>
+<td>string</td>
+<td><code>R4</code></td>
+<td>no</td>
+<td><code>R5</code> (any case) selects R5; any other value, including <code>R3</code> or a typo, silently gives R4. Confirmed by running <code>load</code> with <code>fhirVersion=R3</code>: the context is R4.</td>
+</tr>
+<tr class="even">
+<td><code>sourceType</code></td>
+<td>string</td>
+<td><code>file</code></td>
+<td>no</td>
+<td><code>server</code> (exact, lower case) selects the server source when <code>serverUrl</code> is also set; any other value, including <code>Server</code>, falls through to the file rule.</td>
+</tr>
+<tr class="odd">
+<td><code>directory</code></td>
+<td>path</td>
+<td>none</td>
+<td>for <code>file</code></td>
+<td>Directory read for <code>*.json</code> and <code>*.xml</code> (case-insensitive) resource files, non-recursive. Also the target of <code>store()</code>. Not passed through the path resolver; see <a href="#paths">Paths</a>.</td>
+</tr>
+<tr class="even">
+<td><code>serverUrl</code></td>
+<td>URL</td>
+<td>none</td>
+<td>for <code>server</code></td>
+<td>FHIR REST base URL. Not validated by the driver.</td>
+</tr>
+<tr class="odd">
+<td><code>resourceTypes</code></td>
+<td>comma-separated</td>
+<td>none</td>
+<td>no</td>
+<td>Types to search on the server. Split at <code>,</code> with no trimming. Used only for a server source. When absent, the server source loads <code>Patient</code> and <code>Observation</code> only (<code>FhirServerSource</code>), not every type.</td>
+</tr>
+</tbody>
+</table>
+<p>Source selection (<code>FhirModel.load()</code>):</p>
+<ol type="1">
+<li>If <code>sourceType</code> equals <code>server</code> and <code>serverUrl</code> is not null, use the server source.</li>
+<li>Otherwise, if <code>directory</code> is not null, use the file source.</li>
+<li>Otherwise load nothing and leave <code>store()</code> returning <code>false</code>.</li>
+</ol>
+<p><code>load(StringProperties, ...)</code>, which Ant and the launch configuration use, reads <code>directory</code>, <code>serverUrl</code> and <code>resourceTypes</code> with an <code>optional(...)</code> helper: an unset key reads as <code>""</code> in <code>StringProperties</code>, and an empty or blank value counts as absent, as in the conformance driver. So with neither a usable <code>directory</code> nor <code>serverUrl</code>, step 3 applies: nothing is loaded and <code>store()</code> returns <code>false</code>; <code>sourceType=server</code> with an empty <code>serverUrl</code> falls through to the directory (or to nothing) instead of trying <code>""</code> as a server base URL (<code>FhirModelPropertiesTest</code>). The setters treat <code>null</code> and blank alike. Releases before this fix kept <code>""</code>: step 2 was taken with an empty path, nothing was loaded and <code>store()</code> returned <code>true</code>.</p>
+<p>Failure behaviour:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Situation</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Directory missing or not a directory</td>
+<td>Empty model, no error (<code>FhirFileSource.loadResources</code>).</td>
+</tr>
+<tr class="even">
+<td>A file that does not parse</td>
+<td>Skipped; <code>Skipping invalid FHIR file: &lt;name&gt; (&lt;message&gt;)</code> on stderr.</td>
+</tr>
+<tr class="odd">
+<td>A file that is not <code>.json</code> or <code>.xml</code>, or a sub-directory</td>
+<td>Ignored.</td>
+</tr>
+<tr class="even">
+<td>A search for one resource type fails on the server</td>
+<td><code>Failed to load &lt;type&gt; from server: &lt;message&gt;</code> on stderr; the other types still load.</td>
+</tr>
+<tr class="odd">
+<td>Any other exception from <code>loadResources</code></td>
+<td><code>EolModelLoadingException</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Lifecycle limits: <code>load()</code> appends to the resource list, so calling it twice duplicates the resources. <code>store()</code> writes through the source used on load (files <code>&lt;Type&gt;-&lt;id&gt;.json</code>, or create/update requests to the server); <code>store(location)</code> always writes files. Both return <code>false</code> on error instead of throwing. Covered by <code>FhirModelTest</code>, <code>FhirPropertyTest</code> and <code>FhirServerIntegrationTest</code> in <code>bundles/org.eclipse.epsilon.emc.fhir.test</code>.</p>
+<h2 id="the-fhirconformance-model-type">The <code>FHIRConformance</code> model type</h2>
+<p>Class <code>org.eclipse.epsilon.emc.fhir.conformance.FhirConformanceModel</code>. Loads conformance resources (StructureDefinition, ValueSet, CodeSystem, ...) as live HAPI objects and builds the indexes and validation chain lazily.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Required</th>
+<th>Meaning and limitations</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fhirVersion</code></td>
+<td>string</td>
+<td><code>R4</code></td>
+<td>no</td>
+<td><code>R4</code> or <code>R5</code>, any case. Anything else fails the load.</td>
+</tr>
+<tr class="even">
+<td><code>conformanceDirectory</code></td>
+<td>path</td>
+<td>none</td>
+<td>one source</td>
+<td>Every <code>*.json</code> and <code>*.xml</code> file directly inside (case-sensitive extensions, not recursive), in sorted file-name order.</td>
+</tr>
+<tr class="odd">
+<td><code>packageFile</code></td>
+<td>path</td>
+<td>none</td>
+<td>one source</td>
+<td>A FHIR NPM package <code>.tgz</code>.</td>
+</tr>
+<tr class="even">
+<td><code>packageId</code></td>
+<td>string</td>
+<td>none</td>
+<td>one source</td>
+<td>A package id, for example <code>hl7.fhir.au.base</code>, from the FHIR package cache (<code>~/.fhir/packages</code>); fetched from the package registry if not cached.</td>
+</tr>
+<tr class="odd">
+<td><code>packageVersion</code></td>
+<td>string</td>
+<td>none</td>
+<td>no</td>
+<td>Version of <code>packageId</code>; absent loads the latest. Ignored (silently, in the driver) without <code>packageId</code>.</td>
+</tr>
+<tr class="even">
+<td><code>packageIds</code></td>
+<td>comma-separated</td>
+<td>none</td>
+<td>one source</td>
+<td>Entries <code>id</code> or <code>id#version</code>; entries are trimmed, blank entries skipped.</td>
+</tr>
+<tr class="odd">
+<td><code>resolveDependencies</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td>no</td>
+<td>Also load the direct dependencies of each package from <code>packageFile</code>, <code>packageId</code> and <code>packageIds</code>. Has no effect on <code>conformanceDirectory</code>.</td>
+</tr>
+<tr class="even">
+<td><code>useBaseSpec</code></td>
+<td>boolean</td>
+<td><code>true</code></td>
+<td>no</td>
+<td>Make the FHIR core package (<code>hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code>) available to snapshot generation and terminology. Read from the package cache only; see below.</td>
+</tr>
+<tr class="odd">
+<td><code>generateSnapshots</code></td>
+<td>boolean</td>
+<td><code>false</code></td>
+<td>no</td>
+<td>At the end of <code>load</code>, generate the snapshot of every StructureDefinition that has none. The first failure fails the load.</td>
+</tr>
+<tr class="even">
+<td><code>terminologyServer</code></td>
+<td>URL</td>
+<td>none</td>
+<td>no</td>
+<td>Base URL of a terminology server, consulted for what the loaded resources cannot answer. Unset means no network access. Not validated by the driver.</td>
+</tr>
+</tbody>
+</table>
+<p>Empty and blank values of the string keys are treated as absent (<code>optional(...)</code>).</p>
+<h3 id="what-required-means-here">What "required" means here</h3>
+<p>The driver itself requires nothing except a supported <code>fhirVersion</code>. If none of the four sources is set, <code>load</code> succeeds and the model is empty. "One source" in the table is therefore a rule of the dialog, not of the driver.</p>
+<h3 id="combining-sources">Combining sources</h3>
+<p>All configured sources are loaded into the same model, in this fixed order, regardless of the order of the properties:</p>
+<ol type="1">
+<li><code>conformanceDirectory</code></li>
+<li><code>packageFile</code></li>
+<li><code>packageId</code> (with <code>packageVersion</code>)</li>
+<li>each entry of <code>packageIds</code>, left to right</li>
+</ol>
+<p><code>load()</code> first clears the model, so a second <code>load()</code> replaces, not appends. A package already loaded in this <code>load</code> (same <code>name#version</code>) is skipped. The settings test <code>ConformanceModelSettingsTest.severalSourcesAtOnceAreLegalBecauseTheDriverLoadsThemAll</code> records the rule.</p>
+<h3 id="laziness-what-happens-at-load-and-what-later">Laziness: what happens at load and what later</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Moment</th>
+<th>Work done</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>load()</code></td>
+<td>Parse every selected file or package entry; fetch missing packages from the registry (network). With <code>generateSnapshots=true</code>, also build the validation chain and snapshot every StructureDefinition.</td>
+</tr>
+<tr class="even">
+<td>First type query, <code>resolve</code>, <code>ElementDefinition</code> query</td>
+<td>Build the canonical-URL index and the element index.</td>
+</tr>
+<tr class="odd">
+<td>First <code>snapshot</code>, <code>expand</code>, <code>contains</code>, <code>validate</code>, <code>evaluate</code> or <code>getValidationSupport()</code></td>
+<td>Build the validation-support chain. This is where <code>useBaseSpec</code> and <code>terminologyServer</code> take effect.</td>
+</tr>
+</tbody>
+</table>
+<p>So with the default <code>generateSnapshots=false</code>, a missing core package or an unreachable terminology server does not fail the load; it fails at the first call that needs the chain. See <a href="../views/process-view.html">Process view</a> for the sequence and <a href="../foundations/conformance-operations.html">Conformance operations</a> for the operations.</p>
+<h3 id="failure-behaviour">Failure behaviour</h3>
+<p>All of these are reported as <code>EolModelLoadingException</code> wrapping the message shown, except the engine errors, which are <code>ConformanceEngineException</code> at first use (or at load with <code>generateSnapshots=true</code>, where they are wrapped).</p>
+<table>
+<thead>
+<tr class="header">
+<th>Situation</th>
+<th>Message (from the code)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fhirVersion</code> not R4/R5</td>
+<td><code>Unsupported fhirVersion '&lt;value&gt;': expected R4 or R5</code></td>
+</tr>
+<tr class="even">
+<td>Directory missing</td>
+<td><code>Conformance directory does not exist or is not a directory: &lt;path&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>Directory cannot be listed</td>
+<td><code>Cannot list conformance directory: &lt;path&gt;</code></td>
+</tr>
+<tr class="even">
+<td>File unreadable</td>
+<td><code>Cannot read &lt;file&gt;: &lt;message&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>File does not parse</td>
+<td><code>Cannot parse FHIR resource file &lt;source&gt;: &lt;message&gt;</code></td>
+</tr>
+<tr class="even">
+<td>Package file missing</td>
+<td><code>FHIR package file does not exist: &lt;path&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>Package file unreadable</td>
+<td><code>Cannot read FHIR package file &lt;path&gt;: &lt;message&gt;</code></td>
+</tr>
+<tr class="even">
+<td>Package not cached and not retrievable</td>
+<td><code>Cannot load FHIR package &lt;id&gt;[#&lt;version&gt;] (not in the FHIR package cache and not retrievable): &lt;message&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>Package lookup returns nothing</td>
+<td><code>FHIR package &lt;id&gt;[#&lt;version&gt;] not found in the FHIR package cache</code></td>
+</tr>
+<tr class="even">
+<td>Dependency fails</td>
+<td><code>Cannot load dependency &lt;dep&gt; of FHIR package &lt;id&gt;#&lt;version&gt;: &lt;message&gt;</code></td>
+</tr>
+<tr class="odd">
+<td>Core package not in cache (engine)</td>
+<td><code>useBaseSpec=true needs the FHIR core package &lt;id&gt;#&lt;version&gt; in the FHIR package cache (~/.fhir/packages), which does not contain it: add it to the cache or set useBaseSpec=false</code></td>
+</tr>
+<tr class="even">
+<td>Snapshot base unavailable (engine)</td>
+<td><code>Cannot generate a snapshot for &lt;label&gt;: base definition &lt;url&gt; is not loaded</code> plus <code> (useBaseSpec=false, so the base specification is not available)</code> when <code>useBaseSpec=false</code></td>
+</tr>
+</tbody>
+</table>
+<p>Resources of other types in a directory or package (Patient and so on) and non-resource files in a package are ignored without an error; a file that claims a conformance type but cannot be parsed is an error (<code>ConformanceLoader</code>, which "never skips a bad resource").</p>
+<h2 id="the-fhirlogicalmodel-model-type">The <code>FHIRLogicalModel</code> model type</h2>
+<p>Class <code>org.eclipse.epsilon.emc.fhir.logical.FhirLogicalModelDriver</code>. Reads logical-model StructureDefinitions (<code>kind=logical</code>) as live HAPI objects, on the conformance machinery.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Key</th>
+<th>Type</th>
+<th>Default</th>
+<th>Required</th>
+<th>Meaning and limitations</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>logicalModelDirectory</code></td>
+<td>path</td>
+<td>none</td>
+<td>one source, when reading</td>
+<td>Directory of <code>*.json</code> and <code>*.xml</code> StructureDefinitions (case-sensitive extensions, non-recursive). Read on load if <code>readOnLoad</code> is true. Target of <code>store()</code>. Not passed through the path resolver.</td>
+</tr>
+<tr class="even">
+<td><code>fhirVersion</code></td>
+<td>string</td>
+<td><code>R4</code></td>
+<td>no</td>
+<td><code>R5</code> (any case) selects R5; any other value gives R4. Input is parsed, held and written natively as this version (no conversion).</td>
+</tr>
+<tr class="odd">
+<td><code>packageId</code></td>
+<td>string</td>
+<td>none</td>
+<td>no</td>
+<td>A package of the FHIR package cache (<code>~/.fhir/packages</code>; fetched from the registry if not cached). Its <code>kind=logical</code> StructureDefinitions are loaded after the directory; nothing else of the package enters the model. Read by the inherited conformance load, so a package that cannot be loaded fails the load (<code>Cannot load FHIR package ...</code>). Test: <code>FhirLogicalModelPropertiesTest#packageIdLoadsTheLogicalModelsOfAPackage</code>.</td>
+</tr>
+<tr class="even">
+<td><code>packageVersion</code></td>
+<td>string</td>
+<td>none</td>
+<td>no</td>
+<td>Version of <code>packageId</code>; absent loads the latest. Ignored without <code>packageId</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>readOnLoad</code></td>
+<td>boolean</td>
+<td><code>true</code></td>
+<td>no</td>
+<td>When false, the model starts empty (neither the directory nor the package is read). This is Epsilon's own <code>Model.readOnLoad</code> property.</td>
+</tr>
+</tbody>
+</table>
+<p>Loading is lenient: a missing directory yields an empty model, a file that cannot be read or parsed is skipped with a WARNING in the log (file and reason), and a resource that is not a StructureDefinition with <code>kind=logical</code> is ignored without a message. <code>store()</code> returns <code>false</code> when no <code>logicalModelDirectory</code> is set (an empty or blank value counts as not set, <code>FhirLogicalModelPropertiesTest</code>); otherwise it returns <code>true</code> only if every file was written (a failure is logged at SEVERE with file and reason, the other files are still written). <code>store(location)</code> writes <code>StructureDefinition-&lt;name&gt;.json</code> per logical model.</p>
+<h2 id="paths">Paths</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Driver</th>
+<th>Relative path handling</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code> (<code>directory</code>)</td>
+<td>Used as given in <code>new File(directory)</code>: relative to the JVM's working directory.</td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code> (<code>conformanceDirectory</code>, <code>packageFile</code>)</td>
+<td>If <code>File.isAbsolute()</code>, used as is; otherwise passed to the launch's path resolver.</td>
+</tr>
+<tr class="odd">
+<td><code>FHIRLogicalModel</code> (<code>logicalModelDirectory</code>)</td>
+<td>Used as given, like <code>FHIR</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>What the resolver does depends on the caller. Epsilon's Ant <code>LoadModelTask</code> calls <code>model.load(properties)</code>, whose resolver returns the path unchanged (read from <code>Model.load(StringProperties)</code>), so relative paths are relative to the working directory of the Ant JVM. In an Eclipse launch configuration the conformance tooltip says "A relative path is resolved against the workspace"; I did not verify the launch's resolver.</p>
+<p>Do not store a workspace path such as <code>/project/folder</code>: on Linux and macOS it is "absolute", so the conformance driver would not resolve it, and the other two drivers never do. The dialogs therefore store the absolute disk location; see <a href="../foundations/configuration-dialogs.html#browse-workspace-stores-a-disk-location">Configuration dialogs</a>.</p>
+<p>The factories <code>FhirModelLoadTask</code>, <code>FhirConformanceModelLoadTask</code> and <code>FhirLogicalModelLoadTask</code> call <code>model.load(properties, (String) null)</code>. Through <code>Model.load(StringProperties, String)</code> that builds the resolver <code>relativePath -&gt; basePath + relativePath</code>, so a relative conformance path would become <code>null&lt;path&gt;</code>. These factories are not referenced from any <code>plugin.xml</code>; the Ant task uses the model-type registration instead. Treat that as a trap if you call a factory directly with relative paths (read from code, not run).</p>
+<h2 id="setting-the-properties">Setting the properties</h2>
+<h3 id="eclipse-launch-configuration">Eclipse launch configuration</h3>
+<p>In an Epsilon launch configuration, <strong>Models &gt; Add</strong> lists the three types; the model-type picker opens the dialog of the chosen type. The dialogs write the keys of this page into the launch configuration. The registration is in <code>bundles/org.eclipse.epsilon.emc.fhir.dt/plugin.xml</code> (types <code>FHIR</code>, <code>FHIRConformance</code>, <code>FHIRLogicalModel</code>).</p>
+<p><img src="../images/ide/model-type-picker.png" alt="The Select type of model dialog listing FHIR, FHIR Conformance and FHIR Logical Model" /></p>
+<p><img src="../images/ide/launch-configuration-models.png" alt="The Models tab of a launch configuration with three models named Patients, AU and Airport" /></p>
+<p>A field-by-field mapping from the dialog to the keys is in <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>.</p>
+<h3 id="ant">Ant</h3>
+<p>Use <code>&lt;epsilon.loadModel name="..." type="..."&gt;</code> with one <code>&lt;parameter name="..." value="..."/&gt;</code> per key. All values are strings. Examples from the repository:</p>
+<pre class="xml"><code>&lt;!-- examples/conformance-reporting/build.xml --&gt;
+&lt;epsilon.loadModel name=&quot;IG&quot; type=&quot;FHIRConformance&quot;&gt;
+    &lt;parameter name=&quot;packageId&quot; value=&quot;hl7.fhir.au.core&quot;/&gt;
+    &lt;parameter name=&quot;packageVersion&quot; value=&quot;2.0.0&quot;/&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;resolveDependencies&quot; value=&quot;true&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<pre class="xml"><code>&lt;!-- examples/logical-model-from-csv/build.xml: an empty target model --&gt;
+&lt;epsilon.loadModel name=&quot;LM_DAK&quot; type=&quot;FHIRLogicalModel&quot;&gt;
+    &lt;parameter name=&quot;readOnLoad&quot; value=&quot;false&quot;/&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<pre class="xml"><code>&lt;!-- adapted from tests/.../AntModelTypeTest.java --&gt;
+&lt;epsilon.loadModel name=&quot;F&quot; type=&quot;FHIR&quot;&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;sourceType&quot; value=&quot;file&quot;/&gt;
+    &lt;parameter name=&quot;directory&quot; value=&quot;${dir}&quot;/&gt;
+    &lt;parameter name=&quot;storeOnDisposal&quot; value=&quot;false&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p><code>AntModelTypeTest</code> runs all three types through the headless Ant runner inside Equinox and checks that an unknown type still fails. The model types must be resolvable through the <code>org.eclipse.epsilon.common.dt.modelType</code> extension point, which is why the <code>dt</code> bundle (not the driver bundles) declares them. See also the doc bundle's <code>html/ant-tasks.html</code>.</p>
+<h3 id="java">Java</h3>
+<p>Two ways. With properties, as Epsilon itself loads models (adapted from <code>FhirConformanceEolTest#loadTaskCreatesAWorkingModel</code>):</p>
+<pre class="java"><code>StringProperties props = new StringProperties();
+props.setProperty(&quot;name&quot;, &quot;IG&quot;);
+props.setProperty(FhirConformanceModel.PROPERTY_CONFORMANCE_DIRECTORY, dir.toString());
+props.setProperty(FhirConformanceModel.PROPERTY_FHIR_VERSION, &quot;R4&quot;);
+FhirConformanceModel model = new FhirConformanceModel();
+model.load(props);          // identity path resolver
+// ... model.dispose();</code></pre>
+<p>With setters, then <code>load()</code> (from <code>FhirConformanceHapiModelTest#loadDir</code>; <code>FhirModelTest</code> does the same for <code>FhirModel</code>):</p>
+<pre class="java"><code>FhirConformanceModel model = new FhirConformanceModel();
+model.setName(&quot;M&quot;);
+model.setFhirVersion(&quot;R5&quot;);
+model.setConformanceDirectory(dir.toString());
+model.load();</code></pre>
+<p>Setters exist for every key of <code>FhirModel</code> (<code>setFhirVersion</code>, <code>setSourceType</code>, <code>setDirectory</code>, <code>setServerUrl</code>, <code>setResourceTypes</code>), <code>FhirConformanceModel</code> (all ten, <code>setTerminologyServer</code> stores blank as <code>null</code>) and <code>FhirLogicalModelDriver</code> (<code>setLogicalModelDirectory</code>, <code>setFhirVersion</code>, <code>setReadOnLoad</code>, and the inherited <code>setPackageId</code> and <code>setPackageVersion</code>).</p>
+<h3 id="dialogs-validation-versus-enforcement">Dialogs: validation versus enforcement</h3>
+<p>The dialogs validate through the <code>dt</code> settings classes (<code>FhirModelSettings</code>, <code>ConformanceModelSettings</code>, <code>LogicalModelSettings</code>), whose <code>validate()</code> returns <code>Problem</code>s with <code>enforcedByDriver</code>. An error blocks <strong>OK</strong>; a warning does not. Almost every dialog rule is a convenience: the driver would load an empty model instead.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>Rule in the dialog</th>
+<th>Severity</th>
+<th><code>enforcedByDriver</code></th>
+<th>What the driver does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Conformance <code>fhirVersion</code></td>
+<td>not R4/R5</td>
+<td>error</td>
+<td>true</td>
+<td>Load fails with <code>Unsupported fhirVersion ...</code>.</td>
+</tr>
+<tr class="even">
+<td>FHIR <code>fhirVersion</code></td>
+<td>not R4/R5</td>
+<td>warning</td>
+<td>false</td>
+<td>Uses R4.</td>
+</tr>
+<tr class="odd">
+<td>Logical <code>fhirVersion</code></td>
+<td>not R4/R5</td>
+<td>warning</td>
+<td>false</td>
+<td>Uses R4.</td>
+</tr>
+<tr class="even">
+<td>FHIR <code>serverUrl</code></td>
+<td>required for <code>server</code>; http/https URL with host</td>
+<td>error</td>
+<td>false</td>
+<td>Empty URL: server source is used and the request fails (read from code). A non-URL: HAPI's client fails.</td>
+</tr>
+<tr class="odd">
+<td>FHIR <code>directory</code></td>
+<td>required for <code>file</code></td>
+<td>error</td>
+<td>false</td>
+<td>Empty model.</td>
+</tr>
+<tr class="even">
+<td>FHIR <code>sourceType</code></td>
+<td>neither <code>file</code> nor <code>server</code></td>
+<td>warning</td>
+<td>false</td>
+<td>Reads <code>directory</code>.</td>
+</tr>
+<tr class="odd">
+<td>FHIR <code>resourceTypes</code></td>
+<td>empty entry or surrounding space (server only)</td>
+<td>warning</td>
+<td>false</td>
+<td>Entries used literally.</td>
+</tr>
+<tr class="even">
+<td>Conformance sources</td>
+<td>at least one</td>
+<td>error</td>
+<td>false</td>
+<td>Empty model.</td>
+</tr>
+<tr class="odd">
+<td>Conformance <code>terminologyServer</code></td>
+<td>http/https URL with host</td>
+<td>error</td>
+<td>false</td>
+<td>Failure only when the server is first used.</td>
+</tr>
+<tr class="even">
+<td>Conformance <code>packageVersion</code></td>
+<td>set without <code>packageId</code></td>
+<td>warning</td>
+<td>false</td>
+<td>Ignored.</td>
+</tr>
+<tr class="odd">
+<td>Conformance <code>generateSnapshots</code></td>
+<td>on while <code>useBaseSpec</code> is off</td>
+<td>warning</td>
+<td>false</td>
+<td>Load fails for a profile whose base is not among the loaded resources.</td>
+</tr>
+<tr class="even">
+<td>Logical <code>logicalModelDirectory</code></td>
+<td>a directory or a <code>packageId</code> is required while <code>readOnLoad</code></td>
+<td>error</td>
+<td>false</td>
+<td>Empty model.</td>
+</tr>
+<tr class="odd">
+<td>Logical <code>packageVersion</code></td>
+<td>set without <code>packageId</code></td>
+<td>warning</td>
+<td>false</td>
+<td>Ignored.</td>
+</tr>
+</tbody>
+</table>
+<p>Exact message texts are in <a href="../foundations/configuration-dialogs.html#validation-messages">Configuration dialogs</a>. The unit tests are <code>FhirModelSettingsTest</code>, <code>ConformanceModelSettingsTest</code> and <code>LogicalModelSettingsTest</code>; the dialog behaviour is covered by the UI tests under <code>tests/org.eclipse.epsilon.emc.fhir.ui</code>.</p>
+<p>The dialogs add some behaviour that is not a driver property: the FHIR dialog and the conformance dialog do not show <code>readOnLoad</code> (and the conformance dialog does not show <code>storeOnDisposal</code>) because the driver ignores them, but they pass a stored value through unchanged (<code>keepHidden</code>).</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>: the dialog fields mapped to these keys, validation messages, F1 help.</li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless use</a>, <a href="../foundations/developer-guide.html">Developer guide</a>.</li>
+<li><a href="../foundations/conformance-operations.html">Conformance operations</a> and <a href="../foundations/validation-and-terminology.html">Validation and terminology</a>: what the loaded model can do.</li>
+<li><a href="../philosophy/three-drivers.html">Three drivers</a>, <a href="../views/process-view.html">Process view</a>, <a href="../views/logical-view.html">Logical view</a>.</li>
+<li>The repository <span class="repo">README</span> (<code>README.md</code>) has a shorter property table.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The path resolver of an Eclipse launch was not verified; only the Ant and Java routes were read from code.</li>
+<li>The load factories' <code>null</code> base path trap (see Paths) is read from code only; no test passes a relative path through them.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/configuration-reference.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

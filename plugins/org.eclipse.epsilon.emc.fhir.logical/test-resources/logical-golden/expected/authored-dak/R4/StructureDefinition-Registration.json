@@ -1,0 +1,167 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "http://example.org/StructureDefinition/Registration",
+  "name": "Registration",
+  "title": "Registration Data Dictionary",
+  "status": "active",
+  "description": "Logical model for the Registration activity.",
+  "mapping": [ {
+    "identity": "fhir",
+    "uri": "http://hl7.org/fhir",
+    "name": "FHIR Resource Mapping"
+  } ],
+  "kind": "logical",
+  "abstract": false,
+  "type": "http://example.org/StructureDefinition/Registration",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [ {
+      "id": "Registration",
+      "path": "Registration",
+      "definition": "Root element for Registration",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Base",
+        "min": 0,
+        "max": "*"
+      }
+    }, {
+      "id": "Registration.sex",
+      "path": "Registration.sex",
+      "short": "Sex",
+      "definition": "Administrative sex",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Registration.sex",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "required",
+        "valueSet": "http://example.org/ValueSet/sex"
+      },
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Patient.gender"
+      } ]
+    }, {
+      "id": "Registration.language",
+      "path": "Registration.language",
+      "short": "Language",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Registration.language",
+        "min": 0,
+        "max": "*"
+      },
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "preferred",
+        "valueSet": "http://example.org/ValueSet/language"
+      }
+    }, {
+      "id": "Registration.contact",
+      "path": "Registration.contact",
+      "short": "Contact",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Registration.contact",
+        "min": 0,
+        "max": "*"
+      },
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "Registration.contact.phone",
+      "path": "Registration.contact.phone",
+      "short": "Phone",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Registration.contact.phone",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "string"
+      } ],
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Patient.contact.telecom"
+      } ]
+    } ]
+  },
+  "differential": {
+    "element": [ {
+      "id": "Registration",
+      "path": "Registration",
+      "definition": "Root element for Registration",
+      "min": 0,
+      "max": "*"
+    }, {
+      "id": "Registration.sex",
+      "path": "Registration.sex",
+      "short": "Sex",
+      "definition": "Administrative sex",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "required",
+        "valueSet": "http://example.org/ValueSet/sex"
+      },
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Patient.gender"
+      } ]
+    }, {
+      "id": "Registration.language",
+      "path": "Registration.language",
+      "short": "Language",
+      "min": 0,
+      "max": "*",
+      "type": [ {
+        "code": "CodeableConcept"
+      } ],
+      "binding": {
+        "strength": "preferred",
+        "valueSet": "http://example.org/ValueSet/language"
+      }
+    }, {
+      "id": "Registration.contact",
+      "path": "Registration.contact",
+      "short": "Contact",
+      "min": 0,
+      "max": "*",
+      "type": [ {
+        "code": "BackboneElement"
+      } ]
+    }, {
+      "id": "Registration.contact.phone",
+      "path": "Registration.contact.phone",
+      "short": "Phone",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "string"
+      } ],
+      "mapping": [ {
+        "identity": "fhir",
+        "map": "Patient.contact.telecom"
+      } ]
+    } ]
+  }
+}

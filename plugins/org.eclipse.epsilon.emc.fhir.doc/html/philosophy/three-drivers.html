@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Three drivers - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="three-drivers">Three drivers</h1>
+<p>fhir-emc ships three Epsilon model types, <code>FHIR</code>, <code>FHIRConformance</code> and <code>FHIRLogicalModel</code>, because FHIR data comes in three roles that need different things from a model: clinical instances (data), conformance artefacts (definitions that exist to be read, analysed and validated against), and logical models (definitions you author, usually from some other source). This page explains the split, how to choose a driver, and how the three relate. All three are backed by live HAPI objects in the current code; the <code>FHIRLogicalModel</code> driver was moved onto the conformance backing by the OpenSpec change <code>logical-definition-fold-in</code>.</p>
+<p><img src="../images/diagrams/three-drivers-overview.svg" alt="Component diagram of the three drivers: inputs on top, the three model types in the middle, HAPI objects and the validation-support chain below, outputs at the side, and an arrow for the logical driver specialising the conformance model." /></p>
+<p><em>What each driver loads and what it exposes. Blue boxes hold live HAPI objects; the logical driver is a specialisation of the conformance model.</em></p>
+<h2 id="why-three-not-one">Why three, not one</h2>
+<p>The drivers differ in what an "element" is, where it comes from and what a script does with it.</p>
+<table>
+<thead>
+<tr class="header">
+<th></th>
+<th><code>FHIR</code></th>
+<th><code>FHIRConformance</code></th>
+<th><code>FHIRLogicalModel</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Role</td>
+<td>clinical data</td>
+<td>definitions to analyse and validate against</td>
+<td>definitions to author and export</td>
+</tr>
+<tr class="even">
+<td>Class</td>
+<td><code>FhirModel</code></td>
+<td><code>FhirConformanceModel</code></td>
+<td><code>FhirLogicalModelDriver</code></td>
+</tr>
+<tr class="odd">
+<td>Elements are</td>
+<td>HAPI resources (<code>Patient</code>, <code>Observation</code>, ...)</td>
+<td>HAPI conformance resources and, as a derived view, <code>ElementDefinition</code>s</td>
+<td>HAPI <code>StructureDefinition</code>s with <code>kind=logical</code> and their <code>ElementDefinition</code>s, under the type names <code>LogicalModel</code> and <code>ElementNode</code></td>
+</tr>
+<tr class="even">
+<td>Loads from</td>
+<td>directory of <code>.json</code>/<code>.xml</code> (<code>sourceType=file</code>, <code>directory</code>), or FHIR server (<code>sourceType=server</code>, <code>serverUrl</code>, <code>resourceTypes</code>)</td>
+<td>directory (<code>conformanceDirectory</code>), <code>.tgz</code> (<code>packageFile</code>), package cache (<code>packageId</code>, <code>packageVersion</code>, <code>packageIds</code>), optionally dependencies (<code>resolveDependencies</code>)</td>
+<td>directory of logical model JSON or XML (<code>logicalModelDirectory</code>, <code>readOnLoad</code>), or empty (<code>readOnLoad=false</code>) to be filled by ETL</td>
+</tr>
+<tr class="odd">
+<td>Type names</td>
+<td>every HAPI resource type of the version, plus <code>Resource</code>, <code>DomainResource</code></td>
+<td>the conformance resource types (<code>StructureDefinition</code>, <code>ValueSet</code>, <code>CodeSystem</code>, <code>ConceptMap</code>, <code>CapabilityStatement</code>, <code>SearchParameter</code>, <code>OperationDefinition</code>, <code>ImplementationGuide</code>), plus aliases <code>Profile</code> and <code>ElementDefinition</code>/<code>ElementDef</code></td>
+<td><code>LogicalModel</code>, <code>ElementNode</code> (aliases), plus the conformance types (<code>StructureDefinition</code>, <code>ElementDefinition</code>, ...)</td>
+</tr>
+<tr class="even">
+<td>Writes</td>
+<td><code>store()</code>: JSON to the directory, or create/update on the server</td>
+<td>nothing: <code>store()</code> returns <code>false</code></td>
+<td><code>store()</code>: StructureDefinition JSON; <code>storeFsh(dir)</code>: FSH text</td>
+</tr>
+<tr class="odd">
+<td>Adds to EOL</td>
+<td>nothing of its own</td>
+<td><code>resolve()</code>, <code>snapshot()</code>, <code>expand()</code>, <code>contains()</code>, <code>validate()</code>, <code>evaluate()</code>, <code>createProfile()</code>, <code>addElement()</code>, <code>constrain()</code>, <code>bindTo()</code>, <code>addSlice()</code>, <code>createValueSet()</code>, <code>include()</code>, <code>children</code>/<code>parent</code></td>
+<td><code>addChild()</code>, <code>addBackbone()</code>, <code>bindTo()</code>, <code>addMapping()</code>, <code>declareMappingIdentity()</code>, <code>storeFsh()</code></td>
+</tr>
+</tbody>
+</table>
+<p>(Sources: <code>FhirModel</code>, <code>FhirConformanceModel</code>, <code>FhirLogicalModelDriver</code>, <code>ConformanceAuthoring</code>, <code>ConformanceEngineContributor</code>, <code>ConformanceValidationContributor</code>, <code>ConformanceOperationContributor</code>, <code>LogicalModelOperationContributor</code>.)</p>
+<p>The split follows the lifecycle of the data, not the FHIR resource types. A StructureDefinition is a resource, so the <code>FHIR</code> driver can load one as plain data, and many scripts do not need more. But <code>FHIR</code> knows nothing about canonical URLs between loaded resources, packages, snapshots or terminology. Those are what the second driver adds. The third driver exists because its users start with no FHIR at all (a CSV data dictionary, a UML model) and want to build definitions through an ETL transformation, then export them.</p>
+<p>The history is in the archived changes under <code>openspec/changes/archive/</code> (<code>fhir-emc-driver</code>, <code>fhir-conformance-model</code>, <code>fhir-logical-model</code>). Both the conformance driver and the logical one were first built on an Ecore metamodel and moved onto HAPI objects (<code>conformance-on-hapi</code>, then <code>logical-definition-fold-in</code>); see <a href="../philosophy/index.html">Philosophy</a> for why.</p>
+<h2 id="choosing-a-driver">Choosing a driver</h2>
+<p>Ask what the script reads or produces.</p>
+<table>
+<thead>
+<tr class="header">
+<th>You want to...</th>
+<th>Use</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>query, create or check Patients, Observations and other clinical data; read from or write to a FHIR server</td>
+<td><code>FHIR</code></td>
+<td>resources are the elements; <code>store()</code> writes them back</td>
+</tr>
+<tr class="even">
+<td>generate test data (ETL/EMG into resources)</td>
+<td><code>FHIR</code> as target</td>
+<td>see <code>examples/au-core-patient-generation</code></td>
+</tr>
+<tr class="odd">
+<td>analyse an IG: which must-support elements have no binding, which profiles derive from what</td>
+<td><code>FHIRConformance</code></td>
+<td>packages and dependencies load as one model; <code>resolve()</code> follows canonical URLs; see <code>examples/conformance-reporting</code></td>
+</tr>
+<tr class="even">
+<td>generate a report or documentation from profiles and value sets (EGL)</td>
+<td><code>FHIRConformance</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>check a resource against a profile, or a profile against the rules, from EVL</td>
+<td><code>FHIRConformance</code> loaded in the module, resources from either driver</td>
+<td><code>validate()</code> and <code>evaluate()</code> need the model's validation-support chain</td>
+</tr>
+<tr class="even">
+<td>author or edit a profile or value set in a script</td>
+<td><code>FHIRConformance</code></td>
+<td><code>createProfile()</code>, <code>addElement()</code>, <code>constrain()</code>, <code>bindTo()</code> work on the live objects, and the next <code>snapshot()</code> and <code>validate()</code> see the edit</td>
+</tr>
+<tr class="odd">
+<td>build a logical model from a spreadsheet, database dictionary or UML model, and export StructureDefinition JSON or FSH</td>
+<td><code>FHIRLogicalModel</code> as ETL target</td>
+<td><code>addRoot()</code>, <code>addChild()</code>, <code>bindTo()</code>, <code>store()</code>, <code>storeFsh()</code>; see <code>examples/logical-model-from-csv</code></td>
+</tr>
+<tr class="even">
+<td>read an existing logical model from a package and navigate it</td>
+<td><code>FHIRConformance</code> (it is a StructureDefinition with <code>kind = logical</code>), or <code>FHIRLogicalModel</code> if the script uses the logical-model tree and <code>storeFsh</code></td>
+<td>the conformance driver loads packages; the logical driver reads a directory of JSON or XML files only</td>
+</tr>
+</tbody>
+</table>
+<p>Two practical differences to weigh when a task could use either definition driver:</p>
+<ul>
+<li><strong>Failure behaviour.</strong> The conformance driver fails the load with an error naming the culprit when a source is missing or a file does not parse (<code>ConformanceLoader</code>; <code>conformance-on-hapi/tasks.md</code> 1.1b). The logical driver is lenient on purpose: it skips a file it cannot parse and logs a warning naming it (a missing directory and files that are not <code>kind=logical</code> are skipped silently).</li>
+<li><strong>Version handling.</strong> The conformance driver holds objects in the configured version natively (R4 or R5). The logical driver holds objects in the configured version natively too (it used to convert through R5; the fold-in removed that).</li>
+</ul>
+<h3 id="mixing-drivers-in-one-script">Mixing drivers in one script</h3>
+<p>Models are independent; a module can load several. Typical combinations:</p>
+<ul>
+<li>Load a <code>FHIR</code> model of patient data and a <code>FHIRConformance</code> model of the IG, then validate each Patient: <code>p.validate('http://example.org/StructureDefinition/MyPatient')</code> (README, "Validation and FHIRPath on a conformance model"). The resource comes from one model, the profile and the chain from the other.</li>
+<li>Load a CSV model as the ETL source and a <code>FHIRLogicalModel</code> as the target (<code>examples/logical-model-from-csv/build.xml</code>).</li>
+</ul>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;IG&quot; type=&quot;FHIRConformance&quot;&gt;
+  &lt;parameter name=&quot;packageId&quot; value=&quot;hl7.fhir.au.core&quot;/&gt;
+  &lt;parameter name=&quot;packageVersion&quot; value=&quot;2.0.0&quot;/&gt;
+  &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+&lt;/epsilon.loadModel&gt;
+&lt;epsilon.loadModel name=&quot;Data&quot; type=&quot;FHIR&quot;&gt;
+  &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/resources&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<pre><code>// validate every loaded Patient against a profile held in the IG model
+for (p in Patient.allInstances()) {
+  var errors = p.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+    .select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;);
+  if (errors.notEmpty()) { (p.id + &quot;: &quot; + errors.size() + &quot; errors&quot;).println(); }
+}</code></pre>
+<p>Which model answers a given operation is found through the module's model repository: the conformance contributors look for a <code>FhirConformanceModel</code> there (<code>ConformanceValidationContributor</code>, <code>ConformanceOperationContributor</code>). With two conformance models in one module, the first that owns or can resolve the target answers; keep it to one per module unless you have checked that.</p>
+<h2 id="how-they-relate">How they relate</h2>
+<h3 id="shared-access-to-hapi-objects">Shared access to HAPI objects</h3>
+<p><code>FhirConformanceModel</code> extends Epsilon's <code>Model</code> directly and composes the core driver's <code>FhirTypeResolver</code>, <code>FhirPropertyGetter</code> and <code>FhirPropertySetter</code>. It does not subclass <code>FhirModel</code>, because <code>FhirModel</code> is source-oriented (file or server, resource type filter) and its <code>createInstance</code> and <code>store</code> would be wrong for conformance resources (<code>conformance-on-hapi/design.md</code>, D1). Because the property code is shared, <code>p.name</code> on a Patient and <code>sd.name</code> on a StructureDefinition behave alike, and a fix lands in both. The conformance getter only adds the computed <code>children</code>/<code>parent</code> of elements and boolean reads that return <code>false</code> when unset.</p>
+<h3 id="shared-authoring-surface">Shared authoring surface</h3>
+<p>The logical driver reuses the conformance authoring operations: <code>ConformanceAuthoring</code> knows nothing about <code>kind</code>, and <code>bindTo(valueSetUrl, strength)</code>, <code>addMapping(identity, map)</code> and <code>addElement(...)</code> are the same operations on both drivers (<code>logical-definition-fold-in/design.md</code>, D3 and "Notes from conformance authoring (stage 2)"). Both work on HAPI <code>StructureDefinition</code> and <code>ElementDefinition</code> objects. What only the logical contributor (<code>LogicalModelAuthoring</code>) adds is <code>createLogicalModel</code>, <code>addRoot</code>, <code>addChild</code>, <code>addBackbone</code>, <code>declareMappingIdentity</code>, <code>isBackbone</code> and <code>storeFsh</code>, with the note-extension properties <code>considerations</code>, <code>purpose</code> and <code>misuse</code>.</p>
+<h3 id="the-fold-in">The fold-in</h3>
+<p><code>logical-definition-fold-in</code> made <code>FHIRLogicalModel</code> a thin configuration of the conformance backing: a loader filter <code>kind=logical</code>, defaults for new definitions (<code>derivation=specialization</code>, <code>baseDefinition=.../Base</code>, <code>type=&lt;url&gt;</code>), the model type name and properties kept (D1), and <code>LogicalModel.allInstances()</code> meaning the loaded StructureDefinitions with <code>kind=logical</code> (D2). The result is one StructureDefinition-authoring surface for profiles and logical models, one backing representation, and no logical metamodel bundle or R5 conversion layer.</p>
+<p>What changed for a user: scripts that navigated <code>rootElements.add(...)</code>, <code>typeRefs</code>, <code>short_</code>, <code>binding.valueSetUri</code> or <code>mappings</code> need migration to HAPI navigation (<code>element.type</code>, <code>element.short</code>, <code>element.binding</code>, <code>sd.mapping</code>); <code>children</code>, <code>parent</code>, <code>path</code>, <code>name</code>, <code>min</code> and <code>max</code> keep their names; the Logimomo <code>note-*</code> extensions round-trip instead of being dropped on store (D5). The table is <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a>.</p>
+<h3 id="beyond-the-fold-in-instances-of-logical-models">Beyond the fold-in: instances of logical models</h3>
+<p>A logical model describes a type with no HAPI Java class, so none of the three drivers can create or validate an instance of it today. The change <code>logical-model-instantiation</code> designs a fourth model type, <code>FHIRLogicalInstance</code>, holding instances as FHIR-library <code>Element</code> graphs and validating them against the defining StructureDefinition (design D1, D2). It depends on the fold-in. It is a design, not code, and is not covered further here.</p>
+<h2 id="see-also">See also</h2>
+<p>This page compares the three <em>drivers</em> as implementations: classes, load properties, write behaviour and the fold-in. <a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a> explains the three <em>kinds of content</em> the drivers correspond to and why they are separate; it does not compare implementations. The precise per-driver reference is in the <a href="../foundations/index.html">technical foundations</a>: <a href="../foundations/instance-driver.html">instance driver</a>, <a href="../foundations/conformance-operations.html">conformance operations</a> and <a href="../foundations/logical-driver.html">logical driver</a>.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../philosophy/concepts.html">Concepts</a>: the terms used above, and how each is treated.</li>
+<li><a href="../philosophy/index.html">Philosophy</a>: why conformance artefacts are live HAPI objects.</li>
+<li><span class="repo">README</span> (<code>README.md</code>): configuration tables, validation, migration table.</li>
+<li><code>examples/conformance-reporting</code>, <code>examples/logical-model-from-csv</code>, <code>examples/au-core-patient-generation</code>: one example for each driver.</li>
+<li><code>openspec/changes/logical-definition-fold-in/</code>: the fold-in design, proposal and tasks.</li>
+<li><code>openspec/changes/fhir-views-on-library/</code>: the umbrella change for the three tracks.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>With two <code>FHIRConformance</code> models in one module, which one answers <code>validate()</code> or <code>resolve()</code> was read from the contributor code, not tested; the advice to keep one per module is cautious, not verified.</li>
+<li>The fold-in text describes the change as designed and implemented on this branch (the change is not archived yet); the unticked items of its <code>tasks.md</code> and the notes there record what differs.</li>
+</ul>
+<p class="generated">Generated from <code>docs/philosophy/three-drivers.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

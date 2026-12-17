@@ -1,0 +1,16 @@
+@startuml
+!pragma layout smetana
+
+participant FhirModel
+participant FhirContext
+database "@ResourceDef" as RD
+collections "Profile Registry" as PR
+
+FhirModel -> FhirContext : getResourceDefinition(type)
+FhirContext -> RD : scan annotations
+FhirContext --> FhirModel : RuntimeResourceDefinition
+
+FhirModel -> PR : registerProfileType(name, class)
+PR -> FhirContext : setDefaultTypeForProfile(url, class)
+
+@enduml

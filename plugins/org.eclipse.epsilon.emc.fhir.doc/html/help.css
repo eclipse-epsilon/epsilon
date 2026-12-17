@@ -1,0 +1,23 @@
+/* One stylesheet for the generated Eclipse help pages. No external fonts, no scripts. */
+body { font-family: Verdana, Arial, Helvetica, sans-serif; font-size: 0.9em; line-height: 1.45; color: #222; background: #fff; margin: 0; padding: 0.5em 1.2em 2em 1.2em; }
+h1 { font-size: 1.5em; margin: 0.6em 0 0.5em 0; padding-bottom: 0.2em; border-bottom: 2px solid #3d6a99; color: #1f3d5c; }
+h2 { font-size: 1.25em; margin: 1.6em 0 0.4em 0; padding-bottom: 0.1em; border-bottom: 1px solid #ccd; color: #1f3d5c; }
+h3 { font-size: 1.1em; margin: 1.3em 0 0.3em 0; color: #1f3d5c; }
+h4, h5, h6 { font-size: 1em; margin: 1.1em 0 0.3em 0; color: #1f3d5c; }
+p, ul, ol { margin: 0.5em 0; }
+li { margin: 0.2em 0; }
+a { color: #0b5394; }
+a:visited { color: #5b3f8c; }
+code, pre { font-family: Consolas, "DejaVu Sans Mono", Menlo, monospace; font-size: 0.92em; }
+code { background: #f1f3f5; padding: 0 0.2em; border-radius: 2px; }
+pre { background: #f6f8fa; border: 1px solid #d8dde2; padding: 0.6em 0.8em; overflow: auto; line-height: 1.35; }
+pre code { background: none; padding: 0; }
+table { border-collapse: collapse; margin: 0.8em 0; display: block; overflow-x: auto; max-width: 100%; }
+th, td { overflow-wrap: anywhere; border: 1px solid #b8c0c8; padding: 0.3em 0.55em; text-align: left; vertical-align: top; }
+th { background: #e8eef4; }
+tr:nth-child(even) td { background: #f8fafc; }
+img { max-width: 100%; height: auto; border: 0; }
+blockquote { margin: 0.6em 0; padding: 0.1em 0.9em; border-left: 4px solid #b8c0c8; background: #f6f8fa; }
+hr { border: 0; border-top: 1px solid #ccd; margin: 1.5em 0; }
+.generated { margin-top: 3em; padding-top: 0.5em; border-top: 1px solid #ccd; color: #667; font-size: 0.8em; }
+.repo { white-space: normal; }

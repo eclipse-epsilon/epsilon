@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head><title>FHIR Logical Model Configuration — FHIR EMC Driver</title></head>
+<body>
+<h1>Configuring a FHIR Logical Model</h1>
+
+<p>Choose <em>Add &gt; FHIR Logical Model</em> on the <em>Models</em> tab of an Epsilon launch configuration to open this
+dialog. It configures the <code>FHIRLogicalModel</code> type, which reads FHIR logical models (StructureDefinitions of kind
+<code>logical</code>) from a directory, and optionally from a package of the FHIR package cache, into a model of live HAPI objects. Every field is stored under the property key shown below.</p>
+
+<p><img src="images/dialogs/logical-default.png" alt="A new FHIR logical model dialog: read on load is on and no directory is set, so the title area shows an error and OK is disabled"/></p>
+
+<p>The same dialog configured with a directory and a package:</p>
+<p><img src="images/dialogs/logical-filled.png" alt="The FHIR logical model dialog configured with the directory /home/user/models/airport and the package hl7.fhir.uv.tools.r4 1.1.2"/></p>
+
+<h2>Identification</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td>Name</td><td><code>name</code></td><td>empty</td><td>The name by which scripts refer to the model.</td></tr>
+<tr><td>Aliases</td><td><code>aliases</code></td><td>empty</td><td>Further names, separated by commas.</td></tr>
+</table>
+
+<h2>Source</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>When it matters</th></tr>
+<tr><td>Directory</td><td><code>logicalModelDirectory</code></td><td>empty</td>
+    <td>The directory of logical-model StructureDefinition <code>.json</code> files. Read on load, and the target of store on
+        disposal. While <em>Read on load</em> is on, a directory or a package id is required. Files that are not logical models are skipped silently.</td></tr>
+<tr><td>Package id</td><td><code>packageId</code></td><td>empty</td>
+    <td>A package from the FHIR package cache (<code>~/.fhir/packages</code>); a package that is not cached is downloaded. Its logical models are loaded in addition to the directory; the rest of the package is ignored.</td></tr>
+<tr><td>Package version</td><td><code>packageVersion</code></td><td>empty</td>
+    <td>The version of the package id. Empty loads the latest version. Ignored without a package id (a warning).</td></tr>
+<tr><td>FHIR version</td><td><code>fhirVersion</code></td><td><code>R4</code></td>
+    <td>Always. <code>R4</code> or <code>R5</code>; the driver reads any other value as R4.</td></tr>
+</table>
+
+<h2>Load/Store Options</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td>Read on load</td><td><code>readOnLoad</code></td><td>on</td>
+    <td>Read the directory when the model is loaded. When off the model starts empty and the directory may stay empty.</td></tr>
+<tr><td>Store on disposal</td><td><code>storeOnDisposal</code></td><td>off</td>
+    <td>Write the logical models back to the directory when the launch finishes.</td></tr>
+</table>
+
+<h2>Browsing for the directory</h2>
+<p><em>Browse Workspace...</em> picks a folder of the Eclipse workspace and stores its <strong>location on disk</strong>
+(an absolute path), not the workspace path. The logical-model driver opens the directory as a plain file and does not pass it
+through Epsilon's workspace path resolver, so a workspace path such as <code>/project/folder</code> would not be found.
+<em>Browse File System...</em> picks any directory.</p>
+
+<h2>Validation</h2>
+<p>The dialog disables <em>OK</em> and shows an error when <em>Read on load</em> is on and neither a directory nor a package id is given. The driver
+itself accepts this (it loads an empty model); the check only helps you notice it. An unsupported FHIR version is a warning.</p>
+
+<p>The first screenshot above is that state: a new model reads on load and has no directory or package yet.</p>
+</body>
+</html>

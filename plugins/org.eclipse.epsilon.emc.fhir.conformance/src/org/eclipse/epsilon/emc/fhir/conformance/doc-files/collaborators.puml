@@ -1,0 +1,43 @@
+@startuml
+!pragma layout smetana
+title Collaborators of FhirConformanceModel
+
+abstract class Model
+class FhirConformanceModel {
+  -resources : List<IBaseResource>
+  -generation : int
+  +load()
+  +resolve(canonical)
+  +snapshot(sd)
+  +expand(vs)
+  +validate(resource, profileUrl)
+  +invalidate()
+}
+class ConformanceLoader <<package-private>>
+class ConformanceElements <<package-private>>
+class ConformanceEngine <<package-private>>
+class FhirConformancePropertyGetter
+class FhirConformancePropertySetter
+interface SdAccess <<package-private>>
+class R4SdAccess
+class R5SdAccess
+class ConformanceOperationContributor
+class ConformanceEngineContributor
+class ConformanceValidationContributor
+class ConformanceAuthoring
+
+Model <|-- FhirConformanceModel
+FhirConformanceModel --> ConformanceLoader : load() creates one
+FhirConformanceModel --> ConformanceElements : lazy element index
+FhirConformanceModel --> ConformanceEngine : one per load
+FhirConformanceModel --> FhirConformancePropertyGetter
+FhirConformanceModel --> FhirConformancePropertySetter
+FhirConformancePropertySetter ..> FhirConformanceModel : changed()
+ConformanceOperationContributor ..> FhirConformanceModel
+ConformanceEngineContributor ..> FhirConformanceModel
+ConformanceValidationContributor ..> FhirConformanceModel
+ConformanceAuthoring ..> FhirConformanceModel : invalidate()
+ConformanceAuthoring --> SdAccess
+SdAccess <|.. R4SdAccess
+SdAccess <|.. R5SdAccess
+@enduml

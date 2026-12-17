@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Scenario view - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="scenario-view">Scenario view</h1>
+<p>This page follows six people through the jobs fhir-emc exists for: querying FHIR data, checking it against profiles, reporting over an implementation guide, authoring a profile, generating logical models, and running all of it in a build. Each scenario names the actor and goal, lists the steps, and shows a snippet taken from, or checked against, a test or example in the repository. Read it to see what the drivers are for before reading how they are built.</p>
+<p><img src="../images/diagrams/scenario-use-cases.svg" alt="Use-case diagram mapping five actors to six scenarios and the FHIR, FHIRConformance, FHIRLogicalModel and CSV drivers" /></p>
+<p><em>Figure 1. Actors, scenarios and the drivers each scenario touches.</em></p>
+<h2 id="why-three-drivers">Why three drivers</h2>
+<p>Epsilon scripts address a model by type name (<code>Patient.allInstances()</code>). fhir-emc registers three model types, and a scenario usually needs only one or two of them (<code>README.md</code>, "Three Drivers"):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Model type</th>
+<th>Holds</th>
+<th>Backed by</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code></td>
+<td>runtime resources such as Patient</td>
+<td>HAPI FHIR objects</td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code></td>
+<td>StructureDefinition, ValueSet, CodeSystem and similar</td>
+<td>HAPI FHIR objects</td>
+</tr>
+<tr class="odd">
+<td><code>FHIRLogicalModel</code></td>
+<td>logical models</td>
+<td>live HAPI objects (<code>StructureDefinition</code> with <code>kind=logical</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>The first two hand scripts the live HAPI objects, so anything HAPI offers (getters, FHIRPath, the validator) is available. The logical-model driver is on HAPI objects too (since <code>openspec/changes/logical-definition-fold-in</code>); the scripts below that use the logical model were written for its Ecore-backed predecessor and are translated in <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a>.</p>
+<h2 id="scenario-1-query-a-directory-of-patient-instances">Scenario 1: query a directory of Patient instances</h2>
+<p><strong>Actor:</strong> data engineer. <strong>Goal:</strong> find out what a folder of FHIR JSON or XML files contains, without writing a parser.</p>
+<p>Steps:</p>
+<ol type="1">
+<li>Load a <code>FHIR</code> model with <code>sourceType=file</code> and a <code>directory</code>. The driver parses every <code>.json</code> and <code>.xml</code> file there (<code>README.md</code>, "Configuration").</li>
+<li>Run EOL. Resource types are Epsilon types, and the kind hierarchy works: a Patient is a Patient, a DomainResource and a Resource (<code>FhirModelTest</code>, <code>getAllOfKind</code>).</li>
+</ol>
+<p>This is the example in <code>ant/build.xml</code>, target <code>query-patients</code>:</p>
+<pre><code>var patients = Patient.allInstances();
+(&quot;Found &quot; + patients.size() + &quot; patients&quot;).println();
+
+for (p in patients) {
+    p.name.println();
+}
+
+var observations = Observation.allInstances();
+(&quot;Found &quot; + observations.size() + &quot; observations&quot;).println();</code></pre>
+<p><code>p.name</code> is the HAPI list of <code>HumanName</code> (always a list, empty for a patient without a name); property access goes through <code>FhirPropertyGetter</code> (<code>FhirPropertyTest</code>). Test data to try it on is in <code>bundles/org.eclipse.epsilon.emc.fhir.test/resources/</code> (<code>Patient-1.json</code>, <code>Patient-3.xml</code>, <code>Observation-1.json</code>).</p>
+<h2 id="scenario-2-check-instances-against-a-profile">Scenario 2: check instances against a profile</h2>
+<p><strong>Actor:</strong> data engineer or profile author. <strong>Goal:</strong> report which instances break a profile, with the validator's own messages.</p>
+<p>Why EVL: the validator already knows how to check cardinality, bindings and invariants. EVL adds what it lacks, namely a place to say which checks matter and how to report them. fhir-emc makes <code>validate()</code> return a sequence of issues so an EVL constraint can decide what counts as a failure.</p>
+<p>Steps:</p>
+<ol type="1">
+<li>Load the instances in a <code>FHIR</code> model and the profile in a <code>FHIRConformance</code> model (a package, or a directory via <code>conformanceDirectory</code>).</li>
+<li>In EVL, call <code>self.validate(profileUrl)</code>. A loaded profile is snapshotted first if it has no snapshot. A URL that names no loaded profile is reported as an error, not silently passed (<code>README.md</code>, "Validation and FHIRPath").</li>
+<li>Treat only <code>error</code> and <code>fatal</code> as failures. <code>validate()</code> also returns warnings and information, for example <code>dom-6</code> or a binding that cannot be checked offline, so <code>isEmpty()</code> is the stricter choice:</li>
+</ol>
+<pre><code>context Patient {
+  critique ConformsToProfile {
+    check : self.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+              .select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;).isEmpty()
+    message : self.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+                .select(i | i.severity = &#39;error&#39;).collect(i | i.getMessage()).concat(&#39;; &#39;)
+  }
+}</code></pre>
+<p>An issue has <code>severity</code>, <code>code</code>, <code>message</code>, <code>location</code>, <code>expression</code> and <code>key</code> (the invariant key, such as <code>pat-1</code>, or null). Write <code>i.getMessage()</code>, because <code>message</code> is an EVL keyword. <code>ConformanceValidationTest.evlCritiqueOverValidate</code> runs this idiom through the real <code>EvlModule</code> over ValueSets, and <code>issuesAreNavigableFromEol</code> checks <code>exists(i | i.severity = 'error' and i.getMessage().contains('Patient.name'))</code> against a Patient missing a required name. Validation makes no network call unless <code>terminologyServer</code> is set.</p>
+<h2 id="scenario-3-inspect-and-report-over-an-igs-profiles">Scenario 3: inspect and report over an IG's profiles</h2>
+<p><strong>Actor:</strong> IG maintainer or reviewer. <strong>Goal:</strong> a Markdown report of every profile's must-support elements and bindings, and a cross-profile view that the IG's own pages do not give.</p>
+<p>Steps:</p>
+<ol type="1">
+<li>Load the package as a <code>FHIRConformance</code> model (<code>packageId</code>, <code>packageVersion</code>, <code>resolveDependencies</code>). <code>useBaseSpec</code> defaults to true, so the FHIR core package must be in the local FHIR package cache. A missing core package does not fail the load: the base specification is read when the validation chain is first built, so the first <code>snapshot()</code>, <code>validate()</code>, <code>expand()</code> or <code>evaluate()</code> fails and names the package (<code>ConformanceEngine.baseSpec</code>; <code>FhirConformanceEngineTest.chainIsBuiltLazily...</code>). With <code>resolveDependencies=true</code>, the package's dependencies are loaded through the cache manager and can be downloaded if they are not cached.</li>
+<li><code>Profile.allInstances()</code> returns StructureDefinitions with <code>derivation = constraint</code>. Use <code>StructureDefinition.allInstances()</code> for all of them, including base-spec specialisations (<code>README.md</code>, migration notes).</li>
+<li>Navigate with HAPI getters. Canonical references are strings; <code>resolve()</code> follows one to the loaded resource, or returns null when it is not loaded.</li>
+</ol>
+<p>The relevant part of <code>examples/conformance-reporting/profile-summary.egl</code>:</p>
+<pre><code>new Native(&quot;org.eclipse.epsilon.emc.fhir.FhirOperationContributors&quot;).install();
+
+for (profile in Profile.allInstances().sortBy(p|p.getName())) {
+    var elements = elementsOf(profile);
+    var mustSupport = elements.select(e|e.getMustSupport());
+    if (profile.hasBaseDefinition()) {
+        var base = profile.baseDefinition.resolve();
+        if (base &lt;&gt; null) { baseName = base.getName(); }
+    }
+    for (elem in mustSupport.sortBy(e|e.getPath())) {
+        // elem.getPath(), elem.getMin(), elem.getMax(),
+        // elem.type.collect(t|t.getCode()), elem.binding.getStrength().toCode()
+    }
+}
+
+operation elementsOf(profile) {
+    if (profile.hasSnapshot()) { return profile.snapshot.element; }
+    return profile.differential.element;
+}</code></pre>
+<p>Two things trip people up. Property syntax (<code>profile.name</code>) returns a HAPI <code>StringType</code>, which does not compare equal to an EOL string, so use <code>getName()</code>. And <code>profile.snapshot()</code> generates a snapshot and fails when the profile's base is not loaded, which is why the example falls back to the differential. <code>examples/conformance-reporting/mustsupport-analysis.eol</code> adds binding-strength counts over <code>ElementDefinition.allInstances()</code> and walks <code>baseDefinition.resolve()</code> to print inheritance chains.</p>
+<h2 id="scenario-4-author-a-profile-programmatically-then-snapshot-and-validate">Scenario 4: author a profile programmatically, then snapshot and validate</h2>
+<p><strong>Actor:</strong> profile author. <strong>Goal:</strong> build a profile from a script (for example from another model), without hand-writing StructureDefinition JSON.</p>
+<p>Why: a script that derives profiles from some other source needs element ordering, ids, paths and slice naming handled for it. <code>ConformanceAuthoring</code> does that, and the result is an ordinary HAPI StructureDefinition inside the model, visible to later queries.</p>
+<p>Steps:</p>
+<ol type="1">
+<li>Create the profile with its base. <code>createProfile</code> fills in name, derivation (<code>constraint</code>), status (<code>draft</code>), type and kind from the base where it is loaded.</li>
+<li>Add elements by path. <code>addElement</code> places each one in differential order and computes its id; naming a parent that does not exist is an error and adds nothing.</li>
+<li>Constrain cardinality, bind terminology, add slices.</li>
+<li>Snapshot, then validate instances.</li>
+</ol>
+<p>The authoring half is the script from <code>ConformanceAuthoringTest.throughEol</code>, reformatted:</p>
+<pre><code>var VS = &#39;http://example.org/ValueSet/Gender&#39;;
+var p = &#39;http://example.org/StructureDefinition/AuthoredPatient&#39;
+          .createProfile(&#39;http://hl7.org/fhir/StructureDefinition/Patient&#39;);
+var name = p.addElement(&#39;Patient.name&#39;);
+name.constrain(1, &#39;*&#39;);
+name.addElement(&#39;family&#39;).constrain(1, 1);
+p.addElement(&#39;Patient.gender&#39;).bindTo(VS, &#39;required&#39;);
+
+var vs = VS.createValueSet();
+vs.include(&#39;http://hl7.org/fhir/administrative-gender&#39;, Sequence{&#39;male&#39;, &#39;female&#39;});</code></pre>
+<p>(The test includes a placeholder system, <code>http://s</code>; the system above is the one <code>AuthoringFixture.authorPatientProfile</code> uses.) Then <code>p.snapshot()</code> generates the snapshot, and <code>instance.validate(url)</code> checks an instance against it. <code>ConformanceValidationTest.authoredProfileSnapshotsAndValidatesInstances</code> shows the order of events: a fresh authored profile has only a differential, and the snapshot is generated on the way to the first validation. The same tests show a missing <code>Patient.name</code> reported with a message naming <code>Patient.name</code>, and <code>gender = other</code> rejected by the required binding to the authored value set. Editing through EOL is picked up by the next <code>validate()</code> without any manual invalidation (<code>eolMutationIsVisibleToValidate</code>).</p>
+<p>Limits: errors surface in EOL with their message, for example <code>unknown parent path 'Patient.a'</code>. The conformance model's <code>store()</code> returns false (<code>FhirConformanceModel</code>), so I found no built-in way to write authored profiles back to disk from the model; see the open questions.</p>
+<h2 id="scenario-5-generate-artefacts-from-logical-models">Scenario 5: generate artefacts from logical models</h2>
+<p><strong>Actor:</strong> terminology or model engineer. <strong>Goal:</strong> turn a tabular data dictionary into FHIR logical models and FHIR Shorthand, repeatably.</p>
+<p>Steps, as in <code>examples/logical-model-from-csv</code>:</p>
+<ol type="1">
+<li>Load the CSV with Epsilon's CSV driver (a separate Epsilon plugin, not part of fhir-emc) and an empty <code>FHIRLogicalModel</code> as the ETL target.</li>
+<li>Run ETL. One rule makes a <code>LogicalModel</code> per activity and a child element per row, using the authoring operations <code>addChild</code>, <code>bindTo</code> and <code>addMapping</code>.</li>
+<li>Store the model as StructureDefinition JSON, and run EGL over it to emit FSH.</li>
+</ol>
+<p>The core of <code>dak-to-logical-model.etl</code>:</p>
+<pre><code>rule Activity2LogicalModel
+    transform firstRow : Source!Row
+    to lm : Target!LogicalModel {
+    guard: firstRows.includes(firstRow)
+    var activity = firstRow.Activity;
+    lm.url = &quot;http://example.org/StructureDefinition/&quot; + activity;
+    lm.name = activity;
+    lm.declareMappingIdentity(&quot;fhir&quot;, &quot;http://hl7.org/fhir&quot;, &quot;FHIR Resource Mapping&quot;);
+
+    var root = lm.addRoot(activity, 0, &quot;*&quot;);
+
+    for (row in Source!Row.allInstances().select(r | r.Activity = activity)) {
+        var elem = root.addChild(row.Label.toCamelCase(), mapType(row.Type),
+            row.Required = &quot;Yes&quot; ? 1 : 0, row.Multiple = &quot;Yes&quot; ? &quot;*&quot; : &quot;1&quot;);
+        if (row.ValueSetURL &lt;&gt; null and row.ValueSetURL.trim().length() &gt; 0) {
+            elem.bindTo(row.ValueSetURL, row.BindingStrength.toLowerCase());
+        }
+        if (row.FHIRMapping &lt;&gt; null and row.FHIRMapping.trim().length() &gt; 0) {
+            elem.addMapping(&quot;fhir&quot;, row.FHIRMapping);
+        }
+    }
+}</code></pre>
+<p>(<code>firstRows</code> is computed in the ETL's <code>pre</code> block: the rule fires once per activity, on the first row of it.) The logical-model tests (<code>LogicalModelEolTest</code> runs a DAK-style script against the golden files, <code>LogicalModelAuthoringTest</code>, <code>FshExportCliTest</code>) cover the driver; the ETL, EGL and EVL files themselves are not tests of the repository: they were run by hand on a plain JVM when the driver moved to HAPI (task 7.4 of <code>logical-definition-fold-in</code>). The target is a HAPI-backed model: the types are <code>Target!LogicalModel</code> (a <code>StructureDefinition</code> with <code>kind=logical</code>) and <code>ElementNode</code> (an <code>ElementDefinition</code>), and values are read with HAPI getters.</p>
+<h2 id="scenario-6-run-it-from-an-ant-build">Scenario 6: run it from an Ant build</h2>
+<p><strong>Actor:</strong> build engineer. <strong>Goal:</strong> run the scenarios above unattended, for example in CI.</p>
+<p>Why Ant: Epsilon's Ant tasks (<code>epsilon.loadModel</code>, <code>epsilon.eol</code>, <code>epsilon.evl</code>, <code>epsilon.egl</code>, <code>epsilon.etl</code>, <code>epsilon.storeModel</code>, <code>epsilon.disposeModels</code>) are the headless entry point, and fhir-emc registers its three model types for <code>epsilon.loadModel</code> through <code>plugin.xml</code>.</p>
+<p><code>ant/build.xml</code> wires scenario 1 plus a hand-written EVL check. It loads only a <code>FHIR</code> model and runs <code>validate-fhir.evl</code>, whose constraints are plain EVL checks (for example on <code>name</code>), not a call to <code>validate(profileUrl)</code> and with no <code>FHIRConformance</code> model, so it is not scenario 2. It reads the directory in the property <code>resources.dir</code>, by default the test resources of the repository (<code>${basedir}/../bundles/org.eclipse.epsilon.emc.fhir.test/resources</code>); pass <code>-Dresources.dir=...</code> to use your own instances. The snippet below is the same model with a plain <code>resources</code> directory of your own project.</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;FHIR&quot; type=&quot;FHIR&quot;&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;sourceType&quot; value=&quot;file&quot;/&gt;
+    &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/resources&quot;/&gt;
+    &lt;parameter name=&quot;readOnLoad&quot; value=&quot;true&quot;/&gt;
+    &lt;parameter name=&quot;storeOnDisposal&quot; value=&quot;false&quot;/&gt;
+&lt;/epsilon.loadModel&gt;
+
+&lt;epsilon.evl src=&quot;validate-fhir.evl&quot; failOnErrors=&quot;false&quot;&gt;
+    &lt;model ref=&quot;FHIR&quot;/&gt;
+&lt;/epsilon.evl&gt;</code></pre>
+<p><code>examples/conformance-reporting/build.xml</code> loads an IG for scenario 3 (<code>type="FHIRConformance"</code> with <code>packageId</code>, <code>packageVersion</code>, <code>fhirVersion</code>, <code>resolveDependencies</code>). <code>examples/logical-model-from-csv/build.xml</code> shows two models in one ETL, bound with <code>&lt;model ref="DAK" as="Source"/&gt;</code> and <code>&lt;model ref="LM_DAK" as="Target"/&gt;</code>.</p>
+<p>Two practical points:</p>
+<ul>
+<li>The Epsilon Ant tasks exist only inside Eclipse's headless Ant application, not plain <code>ant</code>. <code>examples/logical-model-from-csv/run.sh</code> starts the build through <code>org.eclipse.ant.core.antRunner</code>, after <code>setup-epsilon.sh</code> has provisioned a local Epsilon runtime.</li>
+<li>Operations such as <code>snapshot()</code>, <code>resolve()</code> and <code>validate()</code> are discovered by headless Ant tasks only from Epsilon 2.9.0.202610022019. On an earlier build the script must start with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code>, as the reporting example does (<code>README.md</code>).</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>Scenario 2 and the combined case: the tests run <code>validate()</code> with a <code>FHIRConformance</code> model and EVL contexts over conformance resources (ValueSet, StructureDefinition). I found no test with a <code>FHIR</code> model of instances and a <code>FHIRConformance</code> model in the same module, as scenario 2 assumes. The README documents <code>validate</code> on "any HAPI resource of the model's FHIR version", but the combined setup is unverified here.</li>
+<li>Scenario 4: the snippet joins the authoring script (tested) with <code>snapshot()</code> and <code>validate()</code> calls that the tests exercise separately. Writing authored profiles to disk or to JSON from EOL is not verified; <code>FhirConformanceModel.store()</code> returns false.</li>
+<li>Scenario 5: the CSV-to-logical-model ETL, EVL and EGL files are examples without automated tests; <code>setup-epsilon.sh</code> needs network access. Whether CI runs the examples is unverified (<code>ci/</code> holds only a package-cache population script).</li>
+<li>The logical-model scripts on this page were migrated from the Ecore-backed driver; the old forms are in <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a>.</li>
+<li>Whether <code>Patient.allInstances()</code> and an EVL <code>context Patient</code> resolve unambiguously when both <code>FHIR</code> and <code>FHIRConformance</code> models are loaded was not checked.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><span class="repo"><code>README.md</code></span>: configuration tables, validation operations and the migration table for the old Ecore conformance model.</li>
+<li><span class="repo"><code>examples/</code></span>: the runnable material used above.</li>
+<li><code>openspec/changes/logical-definition-fold-in/proposal.md</code>: the change that folded the logical-model driver onto the conformance model (implemented; not archived yet).</li>
+</ul>
+<p class="generated">Generated from <code>docs/views/scenario-view.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

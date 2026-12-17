@@ -104,6 +104,16 @@ maven MavenDependencies scope=compile dependencyDepth=infinite missingManifest=g
     }
 
     /*
+     * Hamcrest 2.x: Tycho's JUnit 5 classpath container (JUNIT_CONTAINER/5) requires
+     * org.hamcrest [2,3), while the 2026-06 release repository only offers 3.0.
+     */
+    dependency {
+        groupId="org.hamcrest"
+        artifactId="hamcrest"
+        version="2.2"
+    }
+
+    /*
      * Jena Uber-JAR is needed to ensure its ServiceLoader finds all it needs.
      * This is built and installed locally before loading the target platform
      * (run "mvn install" in releng/org.eclipse.epsilon.jena.uberjar project).

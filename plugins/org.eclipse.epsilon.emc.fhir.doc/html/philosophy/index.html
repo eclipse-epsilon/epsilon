@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Philosophy - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="philosophy">Philosophy</h1>
+<p>fhir-emc lets Epsilon scripts (EOL, EVL, ETL, EGL) work on FHIR the way they work on any other model: query it, check it, transform it, generate from it. Its central decision is that FHIR resources and conformance artefacts (StructureDefinition, ValueSet, CodeSystem and so on) are the model. They are not translated into a second, hand-built metamodel. Epsilon sees the live HAPI FHIR objects, and the FHIR library's own validator, snapshot generator and FHIRPath engine work on the same objects. This page explains the problem, the bet, and what the bet costs. <a href="../philosophy/design-principles.html">Design principles</a> lists the rules that follow from it, with the decision records that back them.</p>
+<h2 id="the-problem">The problem</h2>
+<p>FHIR tooling usually hard-codes what it does. Validators, IG publishers and code generators each embed their own transformations. If you need an analysis nobody built ("which must-support elements across this IG have no terminology binding?"), a cross-IG comparison, or a non-standard output, you write bespoke Java or TypeScript against the FHIR library, and you write the plumbing again for the next question.</p>
+<p>Model-driven engineers already have a better answer for every other domain: put the artefact in a model, and write a short script against it. The <span class="repo">README</span> (<code>README.md</code>) shows the intended shape: a binding question becomes one EOL query, a "every Patient has a name" rule becomes a two-line EVL constraint, a report becomes an EGL template.</p>
+<p>For that to work on FHIR, two things must be true. The model has to be faithful to FHIR, and the script has to be able to ask FHIR's own engines for the hard parts (snapshots, invariants, terminology) instead of re-implementing them.</p>
+<h2 id="the-central-bet">The central bet</h2>
+<p>The first conformance driver took the usual MDE route. It parsed FHIR with HAPI, then copied the fields into objects of a purpose-built Ecore metamodel (<code>FhirConformance.ecore</code>). That gave Epsilon what Epsilon knows best: EMF reflection, containment trees, static types, Exeed. The reasoning is recorded in the archived change <code>fhir-conformance-model</code> (<code>openspec/changes/archive/2026-10-13-fhir-conformance-model/design.md</code>, Decisions 1 and 2).</p>
+<p>It also had a cost that turned out to defeat the driver's purpose. The copy was lossy, and an Ecore object cannot be handed back to the FHIR library. Snapshot generation was an admitted stub, and the copy blocked sound validation. The umbrella change states this (<code>openspec/changes/fhir-views-on-library/proposal.md</code>, "Why"): it names the copy as the blocker and <code>generateMissingSnapshots()</code> as an admitted stub. The archived <code>fhir-conformance-model</code> design listed runtime validation and <code>$expand</code> as non-goals. Sound validation is only available from the FHIR library's engines, and those engines need real HAPI objects.</p>
+<p>The decision, recorded in <code>openspec/changes/conformance-on-hapi/design.md</code> (Goals, D1, D2) and the umbrella spec <code>openspec/changes/fhir-views-on-library/specs/fhir-views-architecture/spec.md</code>, was to drop the copy:</p>
+<p><img src="../images/diagrams/philosophy-before-after.svg" alt="Before: HAPI objects are copied into an Ecore metamodel and cannot reach the FHIR validator. Now: Epsilon and the validation-support chain work on the same live HAPI objects." /></p>
+<p><em>The old route copied fields into Ecore objects; the current route keeps the HAPI objects and lets both Epsilon and the FHIR engines use them.</em></p>
+<p><code>FhirConformanceModel</code> is now a plain Epsilon <code>Model</code> that holds <code>StructureDefinition</code>, <code>ValueSet</code>, <code>CodeSystem</code> and the other resources as the HAPI objects the parser returned. It reuses the property access of the core <code>FHIR</code> driver (<code>FhirTypeResolver</code>, <code>FhirPropertyGetter</code>, <code>FhirPropertySetter</code>), so the two drivers behave the same way on a HAPI object (D1).</p>
+<h3 id="what-this-buys">What this buys</h3>
+<ul>
+<li><strong>Nothing is lost in translation.</strong> There is no field you cannot see because the metamodel did not include it. Extensions, unusual elements and anything else HAPI parsed are there.</li>
+<li><strong>FHIR's engines work on your model.</strong> <code>sd.snapshot()</code>, <code>resource.validate()</code>, <code>x.evaluate('fhirpath')</code> and <code>valueSet.expand()</code> are thin calls over the FHIR library, applied to the objects the script already holds.</li>
+<li><strong>Edits are seen by the engines.</strong> A change made in EOL (for example <code>p.status = 'draft'</code>) is what the next <code>validate()</code> sees. This is tested in <code>ConformanceValidationTest.eolMutationIsVisibleToValidate</code>.</li>
+<li><strong>One backing representation.</strong> The umbrella change makes this a rule for all "view" drivers: no view driver may copy FHIR data into a hand-maintained Ecore representation (<code>fhir-views-architecture/spec.md</code>, "Views are backed by FHIR-library objects").</li>
+<li><strong>No metamodel to maintain.</strong> The <code>org.eclipse.epsilon.emc.fhir.conformance.metamodel</code> bundle is deleted; the model follows the FHIR library as it evolves.</li>
+</ul>
+<h3 id="what-this-costs">What this costs</h3>
+<p>The decision records state the costs openly (<code>conformance-on-hapi/design.md</code>, "Risks / Trade-offs"):</p>
+<ul>
+<li><strong>No static typing from a metamodel.</strong> EOL on HAPI objects does not get the type information an Ecore metamodel gives. The design accepts this as the umbrella decision and reduces the surprise by keeping property access identical to the <code>FHIR</code> driver.</li>
+<li><strong>EMF reflection tools no longer apply.</strong> Objects are not <code>EObject</code>s, so Exeed and EMF Compare do not work on a conformance model (README, "Migrating scripts", row "Any / <code>x.eClass()</code>").</li>
+<li><strong>Scripts written against the old model break.</strong> <code>profile.elements</code>, <code>binding.resolvedValueSet</code> and typed navigation are replaced by HAPI navigation. The README contains a full migration table, and <code>examples/conformance-reporting</code> is a worked migration.</li>
+<li><strong>HAPI's shapes show through.</strong> Property syntax on a primitive returns a HAPI primitive (a <code>StringType</code>), which does not compare equal to an EOL string, so scripts use the HAPI getters (<code>profile.getName()</code>). Lists are flat (<code>snapshot.element</code>), so the tree view of the old model is no longer stored. <code>element.children</code> and <code>element.parent</code> are computed from the element paths instead (D4).</li>
+<li><strong>Version-native shapes.</strong> An R5 model shows R5 shapes, for example <code>relationship</code> where R4 has <code>equivalence</code> on a ConceptMap target (README migration table). Scripts that must run on both versions have to allow for the differences.</li>
+</ul>
+<h2 id="what-is-built-and-what-is-planned">What is built and what is planned</h2>
+<p>The conformance driver (<code>FHIRConformance</code>) is on HAPI objects in the current code. The two other pieces of the umbrella change are not built yet:</p>
+<ul>
+<li><code>FHIRLogicalModel</code> was folded onto the conformance driver by the change <code>logical-definition-fold-in</code>: it is a configuration of the conformance backing (a loader filter on <code>kind=logical</code>, defaults for new definitions, its own authoring operations), and its metamodel bundle <code>org.eclipse.epsilon.emc.fhir.logical.metamodel</code> is deleted. The <a href="../foundations/migration-from-ecore-logical.html">migration table</a> describes what changed for scripts.</li>
+<li>A <code>FHIRLogicalInstance</code> driver (instances of logical models as FHIR-library <code>Element</code> graphs) is designed in <code>logical-model-instantiation</code>; no code for it exists yet.</li>
+</ul>
+<p>When these pages describe a rule as general (for example "views are backed by FHIR-library objects"), it holds for the conformance and the logical driver. The planned instance driver for logical models is the one place it is not yet built.</p>
+<h2 id="where-to-read-next">Where to read next</h2>
+<ul>
+<li><a href="../philosophy/design-principles.html">Design principles</a>: version-agnostic access, laziness, honesty about limits, operations as contributors, and what was deliberately dropped.</li>
+<li><a href="../views/scenario-view.html">Scenario view</a> and <a href="../views/development-view.html">development view</a>: how the drivers are used and how they are built.</li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code> (D1 to D9): the decisions behind the current conformance driver.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The links to the views pages point at the files present in <code>docs/views/</code> at the time of writing; other agents may rename them.</li>
+<li>The umbrella change schedules the version bump to 2.0.0; the conformance bundle's manifest still says <code>1.0.0.qualifier</code>, so this page makes no version claim.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../philosophy/design-principles.html">Design principles</a></li>
+<li><span class="repo">README</span> (<code>README.md</code>), including the migration table from the Ecore conformance model</li>
+<li><code>openspec/changes/fhir-views-on-library/proposal.md</code></li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code></li>
+</ul>
+<p class="generated">Generated from <code>docs/philosophy/index.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Installation - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="installation">Installation</h1>
+<p>This page says what fhir-emc needs, and how to get it into the three places it runs: an Eclipse IDE with Epsilon, a headless Eclipse runtime for Ant and CI, and a source checkout you build yourself. It also explains the FHIR package cache (<code>~/.fhir/packages</code>) and which operations need the network. For what each run mode is for, see the <a href="../views/context-view.html">context view</a>; for the load parameters, see the <a href="../foundations/configuration-reference.html">Configuration reference</a>. After installing, go on to <a href="../foundations/getting-started.html">Getting started</a>.</p>
+<p><img src="../images/diagrams/deployment-modes.svg" alt="The three ways fhir-emc is run: IDE, headless Ant, CI" /></p>
+<p><em>Deployment modes. All of them read the FHIR package cache.</em></p>
+<h2 id="prerequisites">Prerequisites</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Need</th>
+<th>Version</th>
+<th>Where it is stated</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Java</td>
+<td>21 or later</td>
+<td><code>README.md</code> ("Requires Java 21+"), <code>CONTRIBUTING.md</code>; every bundle declares <code>Bundle-RequiredExecutionEnvironment: JavaSE-21</code>; the CI image is <code>maven:3.9-eclipse-temurin-21</code>.</td>
+</tr>
+<tr class="even">
+<td>Eclipse</td>
+<td>2026-03 or later</td>
+<td><code>README.md</code> ("Eclipse 2026-03 or later"); <code>target-platform.target</code> compiles against <code>https://download.eclipse.org/releases/2026-03</code>. See <a href="#open-questions">Open questions</a> for the headless script, which pins an older SDK.</td>
+</tr>
+<tr class="odd">
+<td>Epsilon</td>
+<td>An Epsilon interim build. Epsilon <code>2.9.0.202610022019</code> or later is the build the dialogs were checked against and the first in which headless Ant tasks discover the operation contributors.</td>
+<td><code>target-platform.target</code> (<code>https://download.eclipse.org/epsilon/interim/</code>: features <code>org.eclipse.epsilon.core.feature</code>, <code>core.dt.feature</code>, <code>emf.feature</code>); <code>README.md</code>; <code>openspec/changes/conformance-on-hapi/tasks.md</code> task 6.x; <code>openspec/changes/fhir-emc-config-dialogs/tasks.md</code> task 5.4.</td>
+</tr>
+<tr class="even">
+<td>Maven</td>
+<td>3.9 or later, only to build from source</td>
+<td><code>README.md</code>, <code>CONTRIBUTING.md</code>.</td>
+</tr>
+<tr class="odd">
+<td>Docker</td>
+<td>Only for the Testcontainers integration tests</td>
+<td><code>CONTRIBUTING.md</code>, <code>.gitlab-ci.yml</code> (<code>test</code> job).</td>
+</tr>
+<tr class="even">
+<td>Network</td>
+<td>First target-platform resolution when building; first download of a FHIR package; the update site or its zip</td>
+<td>see <a href="#online-and-offline">Online and offline</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>HAPI FHIR 8.0.0 and the HL7 core libraries (6.4.0) are not prerequisites: they are embedded in the <code>org.eclipse.epsilon.emc.fhir.deps</code> bundle (<a href="../views/development-view.html#the-deps-bundle-why-hapi-is-wrapped">development view</a>).</p>
+<h2 id="what-gets-installed">What gets installed</h2>
+<p>One Eclipse feature, <code>org.eclipse.epsilon.emc.fhir.feature</code> (<code>features/*/feature.xml</code>), listed in the update site category <code>fhir-emc</code> ("Epsilon FHIR EMC Driver", <code>sites/org.eclipse.epsilon.emc.fhir.site/category.xml</code>). It contains these bundles:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Bundle</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>org.eclipse.epsilon.emc.fhir</code></td>
+<td><code>FHIR</code> model type: instances.</td>
+</tr>
+<tr class="even">
+<td><code>org.eclipse.epsilon.emc.fhir.conformance</code></td>
+<td><code>FHIRConformance</code> model type.</td>
+</tr>
+<tr class="odd">
+<td><code>org.eclipse.epsilon.emc.fhir.logical</code></td>
+<td><code>FHIRLogicalModel</code> model type (the Ecore metamodel bundle <code>.logical.metamodel</code> no longer exists).</td>
+</tr>
+<tr class="even">
+<td><code>org.eclipse.epsilon.emc.fhir.deps</code></td>
+<td>HAPI FHIR and its dependencies.</td>
+</tr>
+<tr class="odd">
+<td><code>org.eclipse.epsilon.emc.fhir.dt</code></td>
+<td>Model configuration dialogs, and the <code>org.eclipse.epsilon.common.dt.modelType</code> registrations that <code>&lt;epsilon.loadModel type="..."&gt;</code> uses. It needs SWT and the workbench, so it is installed in headless runtimes too (<a href="../foundations/ant-and-headless.html#why-this-lives-in-the-dt-bundle">why</a>).</td>
+</tr>
+<tr class="even">
+<td><code>org.eclipse.epsilon.emc.fhir.doc</code></td>
+<td>Eclipse help pages.</td>
+</tr>
+</tbody>
+</table>
+<p>Epsilon itself (core, <code>core.dt</code>, <code>emf</code>) is not part of the feature; install it first.</p>
+<h2 id="install-into-an-eclipse-ide">Install into an Eclipse IDE</h2>
+<p>You need an Eclipse IDE (2026-03 or later) with the Epsilon features installed. The update site has two possible sources.</p>
+<ol type="1">
+<li><strong>A published zip.</strong> The CI job <code>deploy-p2</code> uploads the built site to the project's generic package registry as <code>fhir-emc-p2/&lt;tag or short SHA&gt;/fhir-emc-p2-site.zip</code> and as <code>fhir-emc-p2/latest/fhir-emc-p2-site.zip</code> (<code>.gitlab-ci.yml</code>). The URL used by <code>examples/logical-model-from-csv/setup-epsilon.sh</code> is <code>https://gitlab.com/api/v4/projects/85165587/packages/generic/fhir-emc-p2/latest/fhir-emc-p2-site.zip</code>. A <code>HEAD</code> request to it returned <code>200</code> with <code>content-type: application/zip</code> and about 92 MB on 2026-10-15, without credentials. The repository records no hosted <code>https://</code> p2 repository URL, only this zip.</li>
+<li><strong>A local build.</strong> <code>mvn clean verify -B</code> writes the site to <code>sites/org.eclipse.epsilon.emc.fhir.site/target/repository/</code> (see <a href="#build-from-source">Build from source</a>).</li>
+</ol>
+<p>Steps (standard Eclipse p2 workflow; the menu names are Eclipse's, not the repository's):</p>
+<ol type="1">
+<li>Download the zip, or build locally.</li>
+<li><strong>Help &gt; Install New Software...</strong>, <strong>Add...</strong>, then <strong>Archive...</strong> (the zip) or <strong>Local...</strong> (the <code>target/repository</code> directory).</li>
+<li>Select <strong>Epsilon FHIR EMC Driver</strong> (feature <code>org.eclipse.epsilon.emc.fhir.feature</code>) and complete the wizard. Restart when asked.</li>
+<li>Check: in an Epsilon launch configuration (for example an EOL Program), open <strong>Models</strong>, <strong>Add...</strong>. The picker lists <em>FHIR</em>, <em>FHIR Conformance</em> and <em>FHIR Logical Model</em> once each (<code>ModelTypeDialogTest#eachTypeIsListedOnceInTheWorkbenchRegistry</code>). The dialogs are described in <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a>.</li>
+</ol>
+<p>The repository records one real-IDE install, made with the Epsilon interim build 2.9.0.202610022019 and a Tycho-materialised product, not through this wizard (<code>openspec/changes/fhir-emc-config-dialogs/tasks.md</code>, task 5.4). It notes that the materialised <code>config.ini</code> had no start levels, so <code>org.eclipse.core.runtime</code> had to be marked <code>@start</code> by hand before the IDE started. That is a note about the scratch product, not about the wizard install; whether the wizard install is affected is not recorded.</p>
+<h2 id="headless-runtime-for-ant-and-ci">Headless runtime for Ant and CI</h2>
+<p><code>&lt;epsilon.loadModel&gt;</code>, <code>&lt;epsilon.eol&gt;</code> and the other Epsilon tasks exist only inside an Eclipse runtime, run through Eclipse's own Ant application. Plain <code>ant</code> does not know them (<a href="../foundations/ant-and-headless.html">Ant and headless use</a> explains why and lists every load parameter). So a headless setup is: an Eclipse SDK, Epsilon, and the fhir-emc feature, all installed with the p2 director.</p>
+<p><code>examples/logical-model-from-csv/setup-epsilon.sh</code> does exactly this. It is the only <code>setup-epsilon.sh</code> in the repository (<code>examples/*/setup-epsilon.sh</code> matches one file), and it provisions the runtime that the example's <code>run.sh</code> uses. In order:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Step</th>
+<th>What the script does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>Downloads Eclipse SDK 4.38 (<code>R-4.38-202512010920</code>, linux-gtk-x86_64) into <code>.epsilon-runtime/</code>.</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>Downloads the Epsilon interim site zip (<code>epsilon-interim-site.zip</code>).</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td>Downloads the fhir-emc site zip from the project's generic package registry; <code>FHIR_EMC_VERSION</code> selects the version and defaults to <code>latest</code>.</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td>Unpacks the SDK to <code>.epsilon-runtime/epsilon/</code> (override with <code>EPSILON_DIR</code>).</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td>With the p2 director (<code>-application org.eclipse.equinox.p2.director</code>), installs <code>org.eclipse.epsilon.core.dt.feature</code>, <code>emf.feature</code>, <code>emf.dt.feature</code> and the CSV driver features (the CSV driver is this example's own need) from the zip plus <code>releases/2025-12</code> and the Orbit 2025-12 aggregation.</td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td>Installs <code>org.eclipse.epsilon.emc.fhir.feature.feature.group</code> from the fhir-emc zip.</td>
+</tr>
+</tbody>
+</table>
+<p>Options: no argument provisions once and exits if <code>.epsilon-runtime/epsilon/plugins</code> exists; <code>--force</code> re-provisions; <code>--update</code> reinstalls only fhir-emc from a fresh zip. The script's own comment says the runtime should be cached in CI, keyed on the script's hash.</p>
+<p>Then run a build file with the example's <code>run.sh</code>, which wraps this command (<code>examples/logical-model-from-csv/run.sh</code>):</p>
+<pre class="bash"><code>.epsilon-runtime/epsilon/eclipse -nosplash -consoleLog \
+  -data .epsilon-runtime/ws-build \
+  -application org.eclipse.ant.core.antRunner \
+  -buildfile build.xml main</code></pre>
+<p><code>-data</code> is a scratch workspace; <code>run.sh</code> uses <code>.epsilon-runtime/ws-build</code>. To adapt the script for your own project, change the list of installable units to the Epsilon tasks you use (the script installs the CSV driver because the example needs it) and see <a href="../foundations/ant-and-headless.html#running-in-ci">Running in CI</a>.</p>
+<p>Two things to know:</p>
+<ul>
+<li>The scripts in <code>examples/conformance-reporting</code>, <code>examples/au-core-patient-generation</code> and <code>examples/servicerequest-protocol-testing</code> have no <code>setup-epsilon.sh</code> or <code>run.sh</code>. The READMEs of <code>conformance-reporting</code> and <code>au-core-patient-generation</code> describe running them with <code>ant -f build.xml</code>, which does not work for the reason given above; use the antRunner command with a runtime provisioned as shown. The README of <code>servicerequest-protocol-testing</code> already describes the antRunner route (<code>org.eclipse.ant.core.antRunner -buildfile build.xml main</code>). The per-example notes are in <a href="../foundations/ant-and-headless.html#the-example-build-files">Ant and headless use</a>.</li>
+<li>Epsilon builds before <code>2.9.0.202610022019</code> do not discover the operation contributors in headless tasks. There a script must begin with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code> (<code>FhirOperationContributors</code>, covered by <code>OperationContributorInstallTest</code> and <code>AntContributorDiscoveryTest</code>). The Epsilon site zip the setup script downloads is "interim", so which build you get depends on when you download it.</li>
+</ul>
+<p>A plain JVM with no OSGi is a third headless option, used by the unit tests and by <code>FshExportCli</code>; the extension registry does not exist there, so the model types are created in Java and the contributors are added by hand. See <a href="../foundations/ant-and-headless.html#fshexportcli">Ant and headless use</a>.</p>
+<h2 id="build-from-source">Build from source</h2>
+<pre class="bash"><code>git clone https://gitlab.com/&lt;your-username&gt;/fhir-emc.git      # CONTRIBUTING.md
+cd fhir-emc
+./ci/populate-fhir-package-cache.sh                            # once; see below
+mvn clean verify -B</code></pre>
+<p>What to know:</p>
+<ul>
+<li><strong>Tycho.</strong> The build uses the Tycho Maven extension: <code>.mvn/extensions.xml</code> registers <code>tycho-build</code>, and <code>.mvn/maven.config</code> fixes <code>-Dtycho-version=5.0.4</code>. <code>.mvn/maven.config</code> also sets <code>jdk.xml.maxGeneralEntitySizeLimit</code> and <code>jdk.xml.totalEntitySizeLimit</code> to <code>0</code>; the repository records no reason.</li>
+<li><strong>Target platform.</strong> <code>target-platform.target</code> ("FHIR EMC Target Platform") pulls from three p2 repositories: Eclipse <code>releases/2026-03</code>, Orbit <code>orbit-aggregation/2026-03</code> and Epsilon <code>epsilon/interim/</code>. It declares <code>JavaSE-21</code>. Resolving it needs the network the first time; <code>-o</code> (offline) worked once it had been resolved (<code>openspec/changes/conformance-on-hapi/tasks.md</code>, task 7.5).</li>
+<li><strong>Maven version.</strong> The README and <code>CONTRIBUTING.md</code> require 3.9 or later. The only patch-level mention is a recorded green <code>clean verify</code> with Maven 3.9.9 (task 7.5 of <code>conformance-on-hapi</code>); nothing in the repository pins 3.9.9. The CI image tag is <code>maven:3.9-eclipse-temurin-21</code>.</li>
+<li><strong>Output.</strong> The p2 site is <code>sites/org.eclipse.epsilon.emc.fhir.site/target/repository/</code>, and a site zip next to it (<code>deploy-p2</code> publishes <code>sites/org.eclipse.epsilon.emc.fhir.site/target/*.zip</code>).</li>
+<li><strong>Docker.</strong> Needed only for the Testcontainers integration tests; <code>FhirServerContainerIT</code> skips itself without Docker. On Docker Engine 29 put <code>api.version=1.44</code> in <code>~/.docker-java.properties</code>.</li>
+<li><strong>UI tests.</strong> The dialog tests are not in the default build; they need a display: <code>xvfb-run -a mvn -B -Pui-tests verify -pl tests/org.eclipse.epsilon.emc.fhir.ui -am</code>.</li>
+<li><strong>First build.</strong> The HAPI jars under <code>bundles/org.eclipse.epsilon.emc.fhir.deps/lib/</code> do not exist in a fresh clone; the build copies them in (<code>.gitignore</code>).</li>
+</ul>
+<p>Which command to run for which kind of test, and what CI proves, is in the <a href="../foundations/developer-guide.html">Developer guide</a>; the layout is in the <a href="../views/development-view.html">development view</a>.</p>
+<h2 id="the-fhir-package-cache">The FHIR package cache</h2>
+<p>The conformance driver reads FHIR packages (<code>.tgz</code> NPM packages: an IG, the core specification, terminology) from HAPI's package cache, <code>~/.fhir/packages</code>. One directory per package, <code>&lt;id&gt;#&lt;version&gt;/package/</code>:</p>
+<pre><code>~/.fhir/packages/
+  hl7.fhir.r4.core#4.0.1/package/…
+  hl7.fhir.au.core#2.0.0/package/…</code></pre>
+<p>Two things read it: loading a package by <code>packageId</code>/<code>packageVersion</code> or <code>packageIds</code>, and <code>useBaseSpec</code> (default <code>true</code>), which needs the FHIR core package for snapshot generation and terminology: <code>hl7.fhir.r4.core#4.0.1</code> for R4, <code>hl7.fhir.r5.core#5.0.0</code> for R5.</p>
+<h3 id="populate-it">Populate it</h3>
+<p><code>ci/populate-fhir-package-cache.sh [list-file]</code> downloads what <code>ci/fhir-packages.txt</code> lists and skips what is already present, so it is safe to rerun. The list file has one <code>id#version</code> per line; blank lines and <code>#</code> comments are ignored. Current content:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Package</th>
+<th>Why it is listed (comments in the file)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>hl7.fhir.au.core#2.0.0</code> and its direct dependencies <code>hl7.fhir.r4.core#4.0.1</code>, <code>hl7.terminology.r4#7.0.1</code>, <code>hl7.fhir.uv.extensions.r4#5.2.0</code>, <code>hl7.fhir.au.base#6.0.0</code>, <code>hl7.fhir.uv.smart-app-launch#2.2.0</code>, <code>hl7.fhir.uv.ipa#1.1.0</code></td>
+<td>conformance characterisation and model tests</td>
+</tr>
+<tr class="even">
+<td><code>hl7.fhir.au.ereq#1.0.0</code></td>
+<td>multi-package test</td>
+</tr>
+<tr class="odd">
+<td><code>hl7.fhir.r5.core#5.0.0</code></td>
+<td>the R5 base specification (<code>useBaseSpec</code> for R5 models)</td>
+</tr>
+</tbody>
+</table>
+<p>Environment variables of the script: <code>FHIR_PACKAGE_CACHE</code> (default <code>~/.fhir/packages</code>) and <code>FHIR_PACKAGE_REGISTRY</code> (default <code>https://packages.fhir.org</code>). It fetches <code>$REGISTRY/&lt;id&gt;/&lt;version&gt;</code> with <code>curl</code>, unpacks it into <code>&lt;id&gt;#&lt;version&gt;/package/</code> and requires <code>curl</code> and <code>tar</code>. CI runs it at the start of the <code>unit-test</code>, <code>osgi-test</code>, <code>ui-test</code> and <code>test</code> jobs.</p>
+<p>To add a package for your own scripts, append <code>id#version</code> to a list file and run the script with that file as its first argument.</p>
+<p>Caveat: <code>FHIR_PACKAGE_CACHE</code> belongs to the script only. The driver builds HAPI's <code>FilesystemPackageCacheManager</code> with its default location, and its own error text names <code>~/.fhir/packages</code>. If you move the cache with the variable, the driver does not follow. Whether HAPI honours the same variable is not verified (also noted in <a href="../foundations/ant-and-headless.html">Ant and headless use</a>).</p>
+<h3 id="online-and-offline">Online and offline</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Action</th>
+<th>Network?</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code> model, <code>sourceType=file</code> (default), <code>directory</code></td>
+<td>No</td>
+<td><code>FhirFileSource</code> only reads files.</td>
+</tr>
+<tr class="even">
+<td><code>FHIR</code> model, <code>sourceType=server</code></td>
+<td>Yes, to <code>serverUrl</code></td>
+<td><code>FhirServerSource</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>FHIRConformance</code>, <code>conformanceDirectory</code> or <code>packageFile</code></td>
+<td>No</td>
+<td><code>ConformanceLoader.loadDirectory</code>, <code>loadPackageFile</code>.</td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code>, <code>packageId</code> / <code>packageIds</code> already in the cache</td>
+<td>No</td>
+<td><code>ConformanceLoader.loadPackage</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>FHIRConformance</code>, <code>packageId</code> not in the cache</td>
+<td>Yes: HAPI's cache manager fetches it. If that fails: <code>Cannot load FHIR package &lt;id&gt;[#&lt;version&gt;] (not in the FHIR package cache and not retrievable): &lt;message&gt;</code> or <code>FHIR package &lt;id&gt;[#&lt;version&gt;] not found in the FHIR package cache</code>.</td>
+<td><code>ConformanceLoader</code> (class comment: "the only part of loading that may use the network").</td>
+</tr>
+<tr class="even">
+<td><code>useBaseSpec=true</code> (default)</td>
+<td>No fetch: the core package is read from the cache only. If absent: <code>useBaseSpec=true needs the FHIR core package &lt;id&gt;#&lt;version&gt; in the FHIR package cache (~/.fhir/packages), which does not contain it: add it to the cache or set useBaseSpec=false</code></td>
+<td><code>ConformanceEngine.baseSpec()</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>useBaseSpec=false</code></td>
+<td>The package cache is not read. Snapshots of profiles that need the base cannot be generated unless the base is loaded in the model.</td>
+<td><code>useBaseSpecFalseDoesNotReadTheBaseSpecification</code> (<a href="../foundations/validation-and-terminology.html#4-the-base-specification">Validation and terminology</a>).</td>
+</tr>
+<tr class="even">
+<td><code>terminologyServer</code> unset (default)</td>
+<td>No: nothing is asked of any server. Value sets that cannot be expanded from loaded code systems fail as not expandable.</td>
+<td><code>FhirConformanceModel</code> javadoc; <code>terminologyServerParameterIsUsedUnderAnt</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>terminologyServer</code> set</td>
+<td>Yes, to that server, only for what the loaded resources cannot answer.</td>
+<td>same</td>
+</tr>
+<tr class="even">
+<td><code>FHIRLogicalModel</code></td>
+<td>No</td>
+<td><code>FhirLogicalModelDriver</code> reads and writes local files.</td>
+</tr>
+<tr class="odd">
+<td>Building from source</td>
+<td>Yes, the first time (target platform, Maven Central); <code>-o</code> afterwards.</td>
+<td>task 7.5, <code>conformance-on-hapi</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>So: an air-gapped machine works if the cache already holds every package you load plus the core package, or if you load from directories and set <code>useBaseSpec=false</code>. For the failure messages and what each means, see the troubleshooting table in <a href="../foundations/ant-and-headless.html#troubleshooting">Ant and headless use</a>.</p>
+<h2 id="check-that-it-works">Check that it works</h2>
+<ul>
+<li><strong>IDE.</strong> The model picker check in <a href="#install-into-an-eclipse-ide">Install into an Eclipse IDE</a>, then the tutorials in <a href="../foundations/getting-started.html">Getting started</a>.</li>
+<li><strong>Headless.</strong> After <code>setup-epsilon.sh</code>, <code>ls .epsilon-runtime/epsilon/plugins/org.eclipse.epsilon.emc.fhir*.jar</code> lists the fhir-emc bundles (the script prints the count). Then run a build file through the antRunner command above. An unregistered type fails with a <code>CoreException</code> (<code>AntModelTypeTest#anUnregisteredTypeStillFails</code>), which usually means the <code>dt</code> bundle is missing.</li>
+<li><strong>Source build.</strong> <code>mvn -B test -pl bundles/org.eclipse.epsilon.emc.fhir.logical,bundles/org.eclipse.epsilon.emc.fhir.conformance -am</code> after populating the cache.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li><strong>Eclipse version of the headless runtime.</strong> <code>setup-epsilon.sh</code> pins Eclipse SDK 4.38 (2025-12) and the <code>2025-12</code> release and Orbit repositories, while the README, the target platform and the dialog checks name 2026-03. The script's comment says it matches the vendored runtime of another project. Whether the feature installs and runs on a 2025-12 platform is not recorded here; the script's own runs are not documented in the repository.</li>
+<li><strong>Update site URL.</strong> No hosted p2 repository URL is recorded, only the generic-registry zip. Whether a plain <code>https://</code> site exists was not checked.</li>
+<li><strong>Pinned Epsilon version.</strong> The target platform points at the moving <code>epsilon/interim/</code> repository and pins no version, so "which Epsilon build" is whatever it serves; only <code>2.9.0.202610022019</code> (discovery, dialogs) and <code>2.9.0.202608041558</code> (before discovery) are named in the specs.</li>
+<li><strong><code>FHIR_PACKAGE_CACHE</code> and the driver.</strong> See the caveat above.</li>
+<li><strong>Wizard install into an existing IDE</strong> was not run for this page; the recorded real-IDE check used a materialised product.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/getting-started.html">Getting started</a></li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless use</a></li>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a> and <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a></li>
+<li><a href="../foundations/developer-guide.html">Developer guide</a> and the <a href="../views/development-view.html">development view</a></li>
+<li><code>README.md</code> (Building, Installation), <code>CONTRIBUTING.md</code>, <code>ci/</code>, <code>examples/logical-model-from-csv/</code></li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/installation.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

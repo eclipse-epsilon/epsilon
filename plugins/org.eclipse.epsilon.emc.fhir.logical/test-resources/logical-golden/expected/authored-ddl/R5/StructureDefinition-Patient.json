@@ -1,0 +1,157 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "http://example.org/StructureDefinition/Patient",
+  "name": "Patient",
+  "title": "Patient (from DDL)",
+  "status": "active",
+  "description": "Logical model generated from relational table: patient",
+  "mapping": [ {
+    "identity": "ddl",
+    "uri": "urn:ddl:schema",
+    "name": "Source DDL Schema"
+  } ],
+  "kind": "logical",
+  "abstract": false,
+  "type": "http://example.org/StructureDefinition/Patient",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "snapshot": {
+    "element": [ {
+      "id": "Patient",
+      "path": "Patient",
+      "min": 0,
+      "max": "*",
+      "base": {
+        "path": "Base",
+        "min": 0,
+        "max": "*"
+      }
+    }, {
+      "id": "Patient.patient_id",
+      "path": "Patient.patient_id",
+      "short": "Primary key",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Patient.patient_id",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "integer"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.patient_id : INTEGER"
+      } ]
+    }, {
+      "id": "Patient.family_name",
+      "path": "Patient.family_name",
+      "min": 1,
+      "max": "1",
+      "base": {
+        "path": "Patient.family_name",
+        "min": 1,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "string"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.family_name : VARCHAR(100)"
+      } ]
+    }, {
+      "id": "Patient.birth_date",
+      "path": "Patient.birth_date",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Patient.birth_date",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "date"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.birth_date : DATE"
+      } ]
+    }, {
+      "id": "Patient.gp_id",
+      "path": "Patient.gp_id",
+      "min": 0,
+      "max": "1",
+      "base": {
+        "path": "Patient.gp_id",
+        "min": 0,
+        "max": "1"
+      },
+      "type": [ {
+        "code": "Reference"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.gp_id : INTEGER"
+      } ]
+    } ]
+  },
+  "differential": {
+    "element": [ {
+      "id": "Patient",
+      "path": "Patient",
+      "min": 0,
+      "max": "*"
+    }, {
+      "id": "Patient.patient_id",
+      "path": "Patient.patient_id",
+      "short": "Primary key",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "integer"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.patient_id : INTEGER"
+      } ]
+    }, {
+      "id": "Patient.family_name",
+      "path": "Patient.family_name",
+      "min": 1,
+      "max": "1",
+      "type": [ {
+        "code": "string"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.family_name : VARCHAR(100)"
+      } ]
+    }, {
+      "id": "Patient.birth_date",
+      "path": "Patient.birth_date",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "date"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.birth_date : DATE"
+      } ]
+    }, {
+      "id": "Patient.gp_id",
+      "path": "Patient.gp_id",
+      "min": 0,
+      "max": "1",
+      "type": [ {
+        "code": "Reference"
+      } ],
+      "mapping": [ {
+        "identity": "ddl",
+        "map": "patient.gp_id : INTEGER"
+      } ]
+    } ]
+  }
+}

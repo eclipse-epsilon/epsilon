@@ -1,0 +1,23 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Epsilon FHIR EMC UI Tests
+Bundle-SymbolicName: org.eclipse.epsilon.emc.fhir.ui.test
+Bundle-Version: 2.10.0.qualifier
+Bundle-Vendor: Eclipse.org
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Automatic-Module-Name: org.eclipse.epsilon.emc.fhir.ui.test
+Require-Bundle: org.eclipse.epsilon.emc.fhir,
+ org.eclipse.epsilon.emc.fhir.conformance,
+ org.eclipse.epsilon.emc.fhir.logical,
+ org.eclipse.epsilon.emc.fhir.dt,
+ org.eclipse.epsilon.emc.fhir.doc,
+ org.eclipse.help,
+ org.eclipse.epsilon.common.dt,
+ org.eclipse.epsilon.eol.engine,
+ org.eclipse.core.runtime,
+ org.eclipse.jface,
+ org.eclipse.swt,
+ org.eclipse.ui
+Import-Package: org.junit.jupiter.api;version="[5.0.0,6.0.0)",
+ org.junit.jupiter.api.function;version="[5.0.0,6.0.0)",
+ org.opentest4j

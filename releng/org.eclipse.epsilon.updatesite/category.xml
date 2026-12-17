@@ -78,6 +78,9 @@
    <feature id="org.eclipse.epsilon.emc.yaml.feature">
       <category name="Epsilon YAML Integration"/>
    </feature>
+   <feature id="org.eclipse.epsilon.emc.fhir.feature">
+      <category name="Epsilon FHIR Integration"/>
+   </feature>
    <feature id="org.eclipse.epsilon.emc.html.dt.feature">
       <category name="Epsilon HTML Integration"/>
    </feature>
@@ -179,6 +182,11 @@
    <category-def name="Epsilon JSON Integration" label="Epsilon JSON Integration">
       <description>
          Support for managing JSON-based models with languages of the Epsilon platform.
+      </description>
+   </category-def>
+   <category-def name="Epsilon FHIR Integration" label="Epsilon FHIR Integration">
+      <description>
+         Support for managing HL7 FHIR resources and conformance resources with languages of the Epsilon platform.
       </description>
    </category-def>
    <category-def name="org.eclipse.epsilon.dap" label="Epsilon Debug Adapter Support">

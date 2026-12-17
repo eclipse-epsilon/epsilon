@@ -1,0 +1,9 @@
+<Patient xmlns="http://hl7.org/fhir">
+  <id value="example-3"/>
+  <name>
+    <family value="Brown"/>
+    <given value="Alice"/>
+  </name>
+  <birthDate value="2000-03-10"/>
+  <gender value="female"/>
+</Patient>

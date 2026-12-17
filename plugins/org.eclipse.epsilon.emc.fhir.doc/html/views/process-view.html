@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Process view - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="process-view">Process view</h1>
+<p>This page describes what happens at run time when an Epsilon script uses a <code>FHIRConformance</code> model: how the model is loaded, what is deferred until first use, how snapshots, terminology, validation and FHIRPath are computed, what authoring edits do to cached results, and what the code guarantees about threads. It is written for Epsilon users and contributors who know MDE and EOL but not HAPI internals. The behaviour described is that of the current code (conformance on HAPI objects); statements about intent cite the OpenSpec file where the decision is recorded.</p>
+<h2 id="the-idea-in-one-paragraph">The idea in one paragraph</h2>
+<p>The model holds plain HAPI objects (<code>StructureDefinition</code>, <code>ValueSet</code>, ...) and does almost nothing at load time except parse them. Everything that needs the rest of the FHIR library (snapshots, expansion, validation, FHIRPath) runs on one object, a HAPI <code>ValidationSupportChain</code>, that the model's engine builds the first time any such operation is called. The chain is rebuilt when the model's resources change. The reason is cost and determinism: building the chain reads the FHIR core package, which takes seconds, and a script that only queries <code>StructureDefinition.all</code> should not pay for it (<code>openspec/changes/conformance-on-hapi/design.md</code>, D5 and the risk "Validator start-up cost").</p>
+<h2 id="1-loading-a-conformance-model">1. Loading a conformance model</h2>
+<p><img src="../images/diagrams/conformance-load-sequence.svg" alt="Sequence diagram of FhirConformanceModel.load: the model creates an engine that is not yet built, then the loader reads directories, package files and cached packages and hands each resource back to the model." /></p>
+<p><em>Loading parses and collects resources; it builds no index and no engine.</em></p>
+<p><code>FhirConformanceModel.load(properties, resolver)</code> reads the configuration (<code>fhirVersion</code>, <code>conformanceDirectory</code>, <code>packageFile</code>, <code>packageId</code> / <code>packageVersion</code>, <code>packageIds</code>, <code>resolveDependencies</code>, <code>useBaseSpec</code>, <code>generateSnapshots</code>, <code>terminologyServer</code>; see the class Javadoc), then <code>load()</code> does the work in a fixed order:</p>
+<ol type="1">
+<li>Create the HAPI <code>FhirContext</code> for R4 or R5 (anything else is an <code>EolModelLoadingException</code>), empty the resource list and create a new <code>ConformanceEngine</code>. The engine is only an object at this point; its chain is not built.</li>
+<li>Load each configured source into the same model, in this order: <code>conformanceDirectory</code>, <code>packageFile</code>, <code>packageId</code>, <code>packageIds</code>. Later sources do not replace earlier ones; all resources end up in one list.</li>
+<li>If <code>generateSnapshots=true</code>, generate every missing snapshot now (section 3). Otherwise do nothing more.</li>
+</ol>
+<p>What the loader does with each source (<code>ConformanceLoader</code>):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Source</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Directory</td>
+<td>Every <code>.json</code> and <code>.xml</code> file directly inside it, in sorted file-name order. Not recursive.</td>
+</tr>
+<tr class="even">
+<td><code>.tgz</code> package file</td>
+<td>The entries under <code>package/</code> that end in <code>.json</code>, except <code>package.json</code>.</td>
+</tr>
+<tr class="odd">
+<td>Cached package (<code>packageId</code>, <code>packageIds</code>)</td>
+<td>Looked up in the FHIR package cache (<code>~/.fhir/packages</code>). A package that is not cached is fetched from the package registry by HAPI's cache manager, so this load path may touch the network. Dependencies resolved with <code>resolveDependencies=true</code> use the same fetching call, including those of a <code>.tgz</code> package file.</td>
+</tr>
+</tbody>
+</table>
+<p>Only conformance resource types are kept: <code>StructureDefinition</code>, <code>ValueSet</code>, <code>CodeSystem</code>, <code>ConceptMap</code>, <code>CapabilityStatement</code>, <code>SearchParameter</code>, <code>OperationDefinition</code>, <code>ImplementationGuide</code>. Other files (an example <code>Patient</code>, <code>package.json</code>) are skipped without being parsed. The loader reads the resource type from the text first, so a skipped file costs almost nothing. Loading fails loudly: an unreadable file, a missing package or a conformance file that does not parse raises an <code>EolModelLoadingException</code> naming the culprit.</p>
+<p><strong>Dependencies.</strong> With <code>resolveDependencies=true</code>, the direct dependencies listed in a package's <code>package.json</code> are loaded too, from the package cache. Dependencies of dependencies are not followed. This is the characterised behaviour that the tests pin (<code>openspec/changes/conformance-on-hapi/specs/conformance-source-package/spec.md</code>, "Resolve package dependencies"). A package set that needs more lists the packages explicitly in <code>packageIds</code>. A package already loaded under the same <code>name#version</code> is not loaded twice. (<code>README.md</code> still says "transitive" in its configuration table; the code and spec say one level. See the open questions.)</p>
+<p><strong>Package identity.</strong> For each package loaded this way the model also holds an <code>ImplementationGuide</code> carrying the package's <code>packageId</code>, <code>version</code> and <code>fhirVersion</code>: the package's own ImplementationGuide if it has one (missing members are filled in), otherwise a new one without a canonical URL. The engine uses this later to recognise whether the FHIR core package was loaded as a source.</p>
+<p><strong>Indexes are lazy.</strong> Each loaded resource is appended to the list and any derived state is dropped. The canonical-URL index (used by <code>resolve()</code>) is built on first use and dropped by any change. The <code>ElementDefinition</code> index is built on first use and kept across property assignments (only its cached trees are dropped), but <code>ElementDefinition.all</code> and <code>ElementDef.all</code> rebuild it on every query; only the owner and definition lookups reuse the existing one. When several loaded resources share a URL, the later one wins for the bare URL; <code>url|version</code> keys are also indexed. <code>resolve()</code> returns null for an unknown canonical and never throws.</p>
+<p>A change counter (<code>generation</code>) is the glue between the model and the engine. It is incremented when a resource is added, when <code>invalidate()</code> is called and when a property is set through Epsilon. The engine compares it with the generation its chain was built for.</p>
+<h2 id="2-first-use-of-the-engine">2. First use of the engine</h2>
+<p><img src="../images/diagrams/engine-lazy-init.svg" alt="Activity diagram of the lazy chain build: reuse if the generation is unchanged, otherwise register the model&#39;s resources, add the base specification, snapshot generation, optional remote terminology, in-memory terminology and common code systems." /></p>
+<p><em>The chain is built when first needed, and again when the model's resources changed.</em></p>
+<p>Any of <code>getValidationSupport()</code>, <code>snapshot()</code>, <code>expand()</code>, <code>contains()</code>, <code>validate()</code> and <code>evaluate()</code> asks the engine for the chain. If a chain exists for the current generation it is reused. Otherwise the engine builds one. The layers, in lookup order, are (<code>ConformanceEngine</code> class comment, design D5 and D6):</p>
+<ol type="1">
+<li><strong>The model's resources</strong>, in a <code>PrePopulatedValidationSupport</code>. Only <code>StructureDefinition</code>, <code>ValueSet</code>, <code>CodeSystem</code> and <code>SearchParameter</code> resources that have a <code>url</code> are registered. A <code>ConceptMap</code>, <code>CapabilityStatement</code> or <code>OperationDefinition</code> is held by the model but is not visible to the chain.</li>
+<li><strong>The base specification</strong>, when <code>useBaseSpec=true</code> (the default) and no core package was loaded as a source. It is the <code>StructureDefinition</code>, <code>ValueSet</code> and <code>CodeSystem</code> files of <code>hl7.fhir.r4.core#4.0.1</code> or <code>hl7.fhir.r5.core#5.0.0</code>, read from the FHIR package cache only (no download). If the core package is not in the cache, the build fails with a <code>ConformanceEngineException</code> that names the package and version and suggests adding it to the cache or setting <code>useBaseSpec=false</code>. The layer is read once per model load and kept when the chain is rebuilt.</li>
+<li><strong>Snapshot generation</strong> (<code>SnapshotGeneratingValidationSupport</code>).</li>
+<li><strong>A remote terminology server</strong>, only if <code>terminologyServer</code> is set.</li>
+<li><strong>In-memory terminology</strong> (<code>InMemoryTerminologyServerValidationSupport</code>).</li>
+<li><strong>Common code systems</strong> (<code>CommonCodeSystemsTerminologyService</code>).</li>
+</ol>
+<p>Why the base specification comes from the package cache and not from HAPI's own <code>DefaultProfileValidationSupport</code>: that class reads the core package from the <code>hapi-fhir-validation-resources</code> jars, which are not vendored in the <code>deps</code> bundle. The spike that found this also measured about 1543 resources in roughly 3.5 to 4 seconds for R5 (<code>design.md</code>, D5). Vendoring those jars instead is recorded there as an open alternative.</p>
+<p><strong>Shield copies.</strong> The one non-obvious step in the build concerns StructureDefinitions that have no snapshot. HAPI's validator generates the snapshot of a snapshotless definition it meets, in place, from the differential as written. An authored differential is in call order, not base order, so that snapshot would be wrong, and it would then count as an existing snapshot on the model's own object. The engine therefore registers a copy (a "shield") of each snapshotless definition in the chain and keeps a two-way map between original and copy. The originals are changed only by the engine's own snapshot generation (section 3), which copies its result into the shield as well. The engine also clears the validator's cached R5 conversion of each resource when it rebuilds, because that cache is stored on the resource itself and would otherwise go stale.</p>
+<p><strong>Rebuild.</strong> After a change (generation moved on), the model layer is rebuilt but the base specification is not read again (<code>FhirConformanceEngineTest.chainIsBuiltLazilyAndTheBaseSpecificationReadOnce</code>).</p>
+<p><strong>What stays cheap.</strong> Loading, <code>allInstances()</code>/<code>.all</code>, <code>Profile</code>, <code>ElementDefinition</code> queries and <code>resolve()</code> never build the chain. The test above asserts this, and <code>ConformanceValidationTest.validationIsLazy</code> asserts that nothing is built by load.</p>
+<h2 id="3-snapshots">3. Snapshots</h2>
+<p><img src="../images/diagrams/snapshot-and-validate-sequence.svg" alt="Sequence diagram: validate(profileUrl) first ensures snapshots of the named and declared profiles and of every other loaded StructureDefinition, then calls the HAPI validator over the chain." /></p>
+<p><em>A snapshot is generated on demand and stored on the definition; validation uses it.</em></p>
+<p>A profile in the FHIR world is usually published as a differential: only the changes against its base. The snapshot is the full, merged element list. Validation and many queries want the snapshot, so <code>sd.snapshot()</code> produces it:</p>
+<pre><code>var sd = StructureDefinition.all.selectOne(s | s.getName() = &#39;PatientDerived&#39;);
+return sd.snapshot().element.exists(e | e.getId() = &#39;Patient.name.family&#39;);</code></pre>
+<p>(modelled on <code>FhirConformanceEngineTest.operationsFromEol</code>; the model contributes <code>snapshot()</code> through <code>ConformanceEngineContributor</code>.)</p>
+<p>The rules, from <code>ConformanceEngine.ensureSnapshot</code> and <code>FhirConformanceModel.snapshot</code>:</p>
+<ul>
+<li><strong>Existing snapshot: left alone.</strong> A definition that already has a non-empty snapshot is never regenerated, and no chain is built for it. The test <code>existingSnapshotIsNeverRegenerated</code> gives such a definition a base that does not exist, so any attempt to regenerate would fail.</li>
+<li><strong>Otherwise generated and stored.</strong> The result is set on the model's own object, so <code>sd.snapshot</code> afterwards is the same component (<code>snapshotIsCachedOntoTheDefinition</code>). The <code>ElementDefinition</code> index is dropped so that the snapshot elements replace the differential ones.</li>
+<li><strong>The base comes first.</strong> The engine looks up <code>baseDefinition</code> in the chain. A base without a snapshot is snapshotted first, recursively. A circular base chain is an error.</li>
+<li><strong>Missing base is a named error.</strong> No <code>baseDefinition</code>, or a base that is neither loaded nor in the base specification, raises <code>ConformanceEngineException</code> naming the canonical URL (and hinting at <code>useBaseSpec=false</code> where that is the cause). The definition is left unchanged; there is never a partial snapshot (<code>missingBaseNamesTheCanonicalAndLeavesNoPartialSnapshot</code>, <code>missingBaseFurtherUpTheChainNamesIt</code>).</li>
+<li><strong>The differential is ordered first.</strong> HAPI's <code>ProfileUtilities</code> matches differential elements against the base in one forward pass and silently drops an element that appears too early. Authoring operations append in call order, so the engine sorts a copy of the differential into base-snapshot order before generating, and stores the sorted order on the definition afterwards. The sort is stable, so already well-ordered differentials are unchanged.</li>
+<li><strong>R5 bypasses a HAPI wrapper.</strong> For R5 the engine calls <code>ProfileUtilities</code> directly, because the HAPI 8.0.0 <code>SnapshotGeneratingValidationSupport</code> leaves the R5 snapshot empty (comment in <code>generateR5</code>). R4 uses the support layer.</li>
+<li><strong>Derived definitions are not refreshed.</strong> The Javadoc of <code>snapshot()</code> states that snapshots of definitions derived from an edited one are not regenerated.</li>
+</ul>
+<p><code>generateSnapshots=true</code> runs this for every StructureDefinition at the end of load and fails the load on the first one that cannot be snapshotted (<code>generateSnapshotsFailsTheLoadOnAMissingBase</code>). The default is off, matching the "lazy" decision in D5.</p>
+<h3 id="invalidation-after-authoring">Invalidation after authoring</h3>
+<p>Section 7 lists the authoring operations. Their effect on cached results is:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Event</th>
+<th>What is dropped or marked</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A resource is added, created or deleted, or an authoring operation runs (<code>invalidate()</code>)</td>
+<td>Canonical index, element index; generation +1, so the chain is rebuilt on next use.</td>
+</tr>
+<tr class="even">
+<td>A property is assigned through Epsilon (<code>p.status = 'draft'</code>)</td>
+<td>Through <code>FhirConformancePropertySetter</code> and <code>changed()</code>: generation +1, canonical index dropped, cached element trees dropped; the element index itself is kept. <code>ConformanceValidationTest.eolMutationIsVisibleToValidate</code> relies on this.</td>
+</tr>
+<tr class="odd">
+<td>An authoring operation edits a differential element of a StructureDefinition that has a snapshot</td>
+<td>The definition is marked stale; the next <code>snapshot()</code> regenerates it from scratch (<code>editAfterSnapshotRegenerates</code>). A definition without a snapshot needs no mark.</td>
+</tr>
+<tr class="even">
+<td>Java code changes HAPI objects directly</td>
+<td>Nothing is noticed. Call <code>model.invalidate()</code>; the Javadoc says so.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-terminology">4. Terminology</h2>
+<p><img src="../images/diagrams/terminology-fallbacks.svg" alt="Activity diagram of expandability: without a terminology server each include and exclude is checked for a missing CodeSystem or imported ValueSet; supported filters are resolved; failures raise NotExpandableException." /></p>
+<p><em>A ValueSet that cannot be expanded here raises an error; it is never expanded to an empty set.</em></p>
+<p><code>vs.expand()</code> returns the flattened concepts of the expansion (the nested <code>contains</code> tree is flattened; only entries that have a <code>code</code> are returned). <code>vs.contains(system, code)</code> returns a boolean. Both run on the chain, so by default they are answered from the loaded CodeSystems and ValueSets and the base specification, with no network access (design D6, <code>conformance-terminology/spec.md</code>, and the test that counts connection attempts, <code>defaultChainHasNoNetworkLayerAndMakesNoRequests</code>).</p>
+<pre><code>var vs = ValueSet.all.selectOne(v | v.getName() = &#39;mammals&#39;);
+vs.expand().size().println();                       // the concepts
+vs.contains(&#39;http://example.org/animals&#39;, &#39;dog&#39;);   // true or false</code></pre>
+<p>(the names follow <code>FhirConformanceEngineTest.operationsFromEol</code>; the system URL is that test's fixture.)</p>
+<p>When does a ValueSet count as not expandable? Without a <code>terminologyServer</code>, before expanding, the engine walks <code>compose.include</code> and <code>compose.exclude</code> (<code>requireExpandable</code>):</p>
+<ul>
+<li>An entry names a <code>system</code>, lists no concepts, and the CodeSystem is not available: error, with the CodeSystem URL in <code>getMissing()</code>. "Not available" includes a CodeSystem that is loaded only as a stub with <code>content=not-present</code>, which is what SNOMED CT is in the FHIR core package. The test <code>snomedIsAWithTheBaseSpecLoadedIsStillNotExpandable</code> covers this.</li>
+<li>An <code>exclude</code> of such a system that has no filter is ignored (nothing can be excluded from what cannot be expanded).</li>
+<li>An imported ValueSet (<code>include.valueSet</code>, a <code>url|version</code> is tried with and without the version) is not loaded: error naming it. An imported ValueSet that is loaded is checked recursively.</li>
+</ul>
+<p>Filters are the second case. The in-memory terminology layer ignores <code>include.filter</code> and would expand the whole CodeSystem, which would be silently too wide. So for a CodeSystem that is available, the engine first rewrites a copy of the ValueSet, replacing each filter by the concepts it selects. Only <code>concept is-a</code> and <code>concept descendent-of</code> are supported, over the nested concepts of the CodeSystem, and several filters on one include intersect. Any other filter over an available CodeSystem, or a filter whose code is not in the CodeSystem, is an error rather than a wider expansion. A filter that selects nothing stays empty. Filters over a CodeSystem that is not available are left for a terminology server to answer; offline, <code>requireExpandable</code> has already refused them.</p>
+<p>If a <code>terminologyServer</code> is configured, the offline walk is skipped and the remote layer (placed before the in-memory one) is asked. A failure from the server, a null outcome, or an outcome carrying an error is also reported as <code>NotExpandableException</code>. In every case the exception message starts "ValueSet <url> is not expandable:" and, for the missing-resource cases, <code>getMissing()</code> gives the canonical URL. <code>NotExpandableException</code> extends <code>ConformanceEngineException</code>, so one <code>catch</code>-all handles both.</p>
+<h2 id="5-validation">5. Validation</h2>
+<p><code>resource.validate()</code> and <code>resource.validate(profileUrl)</code> (<code>ConformanceValidationContributor</code>) run HAPI's instance validator (<code>FhirInstanceValidator</code>) over the chain. They apply to any HAPI resource of the model's FHIR version: one loaded in the model, one authored in the script, or one parsed in the script. A resource that no model owns is answered by a model of the same FHIR version; if there is none, the call fails with a <code>ConformanceEngineException</code>.</p>
+<p>What is checked is what the FHIR validator checks against the applicable profiles: structure and cardinality, types, required bindings, and the FHIRPath invariants of the profile and of the base resource. The tests exercise cardinality (<code>Patient.name</code> 1..*, nested <code>Patient.name.family</code>), a required binding, an invariant defined on the profile (reported with its key), a base-specification invariant (<code>pat-1</code>), and validation of a StructureDefinition itself (a missing <code>url</code> is reported).</p>
+<p>Which profiles apply:</p>
+<ul>
+<li><code>validate()</code>: those named in the resource's <code>meta.profile</code>, or the base resource definition if there are none.</li>
+<li><code>validate(profileUrl)</code>: those, and also <code>profileUrl</code>. The test <code>validateWithoutProfileUsesTheBaseDefinition</code> shows a Patient without a name passing <code>validate()</code> and failing <code>validate(profile)</code> when the profile requires a name.</li>
+</ul>
+<p>Before calling the validator, the model snapshots every named profile that is loaded in the model, then every other loaded StructureDefinition (ignoring those that fail; the validator reports those if something validates against them). The reason is the shield mechanism of section 2: left alone, the validator would generate snapshots itself from differentials as written. After a snapshot is generated, the engine drops its cached validator so a stale conversion cannot survive.</p>
+<p>A requested profile that is not found is an error issue with code <code>not-found</code>, never a pass. HAPI's validator would skip an unknown requested profile and report the resource conformant; the engine checks the chain first. This also covers a <code>url|version</code> that no loaded definition has (<code>unresolvedProfileIsAnErrorNotAPass</code>).</p>
+<p><strong>The result.</strong> A sequence of <code>Issue</code> records with these members: <code>severity</code> (<code>fatal</code>, <code>error</code>, <code>warning</code>, <code>information</code>), <code>code</code> (the validator's message id, or the issue type), <code>message</code>, <code>location</code> (the FHIR path, with line and column where known), <code>expression</code> (the location without the "(at line ...)" suffix) and <code>key</code>. <code>key</code> is the invariant key (<code>pat-1</code>, a profile's <code>ex-1</code>) when the message reads "Constraint failed: <key>: ..." and null otherwise. The key is extracted from the message text with a regular expression (<code>ConformanceEngine.constraintKey</code>), so it depends on that wording. <code>Issue.isError()</code> is true for <code>error</code> and <code>fatal</code>. In EOL use <code>i.getMessage()</code>, because <code>message</code> is a keyword (<code>README.md</code>).</p>
+<p>The result also contains <code>warning</code> and <code>information</code> issues. The EVL idiom for "no errors" therefore filters by severity (from <code>ConformanceValidationContributor</code>'s Javadoc, and tested in <code>evlOverStructureDefinitions</code> and <code>evlCritiqueOverValidate</code>):</p>
+<pre><code>context Patient {
+  critique ConformsToProfile {
+    check : self.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+              .select(i | i.severity = &#39;error&#39; or i.severity = &#39;fatal&#39;).isEmpty()
+    message : self.validate(&#39;http://example.org/StructureDefinition/MyPatient&#39;)
+                .select(i | i.severity = &#39;error&#39;).collect(i | i.getMessage()).concat(&#39;; &#39;)
+  }
+}</code></pre>
+<p><code>self.validate().isEmpty()</code> is the stricter form, for when no issue at all is wanted. Validation does not use the network unless <code>terminologyServer</code> is set (<code>defaultConfigurationMakesNoNetworkRequests</code>). Per <code>conformance-validation/spec.md</code> and the <code>README.md</code>, a binding that cannot be checked offline is reported as a non-error issue, not as success; this behaviour comes from the HAPI validator and no test pins it (see the open questions).</p>
+<h2 id="6-fhirpath">6. FHIRPath</h2>
+<p><code>x.evaluate('&lt;fhirpath&gt;')</code> runs the FHIR library's FHIRPath engine on a resource or on one of its elements and returns a collection. Primitive results are unwrapped to EOL values: boolean, integer, decimal, or otherwise the string form; complex values stay HAPI objects. A syntax or evaluation error raises a <code>ConformanceEngineException</code> whose message starts "FHIRPath '<expression>':" and carries the engine's message.</p>
+<pre><code>patient.evaluate(&#39;name.family&#39;);           // Sequence{&#39;Smith&#39;, &#39;Jones&#39;}
+patient.name.first().evaluate(&#39;given&#39;);    // evaluated on an element
+sd.evaluate(&#39;url&#39;);                        // on a loaded conformance resource</code></pre>
+<p>(from <code>ConformanceValidationTest.fhirPathOnAResourceAndOnAnElement</code>.) One implementation detail matters for contributors: <code>FhirContext.newFhirPath()</code> reads the context's validation support, and by default that looks for the unvendored validation-resources jars. The engine therefore keeps a <code>FhirContext</code> of its own for FHIRPath, whose validation support is the model's chain. The shared cached context used for parsing is not modified.</p>
+<h2 id="7-authoring-operations">7. Authoring operations</h2>
+<p><code>ConformanceAuthoring</code> adds operations that create and edit conformance resources as live HAPI objects: <code>createProfile(url, baseUrl)</code>, <code>sd.addElement(path)</code>, <code>element.constrain(min, max)</code>, <code>element.bindTo(valueSetUrl, strength)</code>, <code>element.addSlice(name)</code>, <code>element.sliceBy(...)</code>, <code>element.addMapping(...)</code>, <code>createValueSet(url)</code> and <code>vs.include(system, codes)</code> (design D8). Because an operation contributor needs a target, the creating operations also exist as <code>url.createProfile(baseUrl)</code> and <code>url.createValueSet()</code>.</p>
+<pre><code>var p = &#39;http://example.org/StructureDefinition/AuPatient&#39;
+          .createProfile(&#39;http://hl7.org/fhir/StructureDefinition/Patient&#39;);
+var name = p.addElement(&#39;Patient.name&#39;);
+name.constrain(1, &#39;*&#39;);
+name.addElement(&#39;family&#39;).constrain(1, 1);
+p.addElement(&#39;Patient.gender&#39;).bindTo(&#39;http://example.org/ValueSet/Gender&#39;, &#39;required&#39;);
+var vs = &#39;http://example.org/ValueSet/Gender&#39;.createValueSet();
+vs.include(&#39;http://hl7.org/fhir/administrative-gender&#39;, Sequence{&#39;male&#39;, &#39;female&#39;});</code></pre>
+<p>(adapted from <code>ConformanceAuthoringTest.throughEol</code>, which runs the same calls with other URLs.)</p>
+<p>At run time each operation validates its arguments (it throws <code>IllegalArgumentException</code> for a malformed path, an unknown binding strength, a duplicate url, and so on), changes the HAPI object, and then invalidates the model. New resources are therefore visible to <code>resolve()</code>, <code>Profile.all</code> and the next chain build at once. An element is inserted after the existing descendants of its parent, so the differential stays in document order; a missing parent is an error, except that the root element may be absent. Editing a differential element of a definition that has a snapshot marks the snapshot stale (section 3), and the next <code>snapshot()</code> or <code>validate()</code> regenerates it. An edit to a snapshot element does not mark anything.</p>
+<p>The end-to-end flow the tests check (<code>ConformanceValidationTest.authoredProfileSnapshotsAndValidatesInstances</code>) is: author a profile, call <code>validate(instance, profileUrl)</code> (which snapshots it on the way), then edit and validate again.</p>
+<h2 id="8-threads-and-synchronisation">8. Threads and synchronisation</h2>
+<p>What the code does:</p>
+<ul>
+<li><code>ConformanceEngine.chain()</code>, <code>ensureSnapshot()</code>, <code>validate()</code> and <code>evaluate()</code> are <code>synchronized</code> on the engine instance, so one model's chain build, snapshot generation, validator use and FHIRPath evaluation are serialised.</li>
+<li><code>expand()</code> and <code>contains()</code> are not synchronized themselves. They obtain the chain through the synchronized <code>chain()</code> and then run on it without holding the lock.</li>
+<li>The model's own state (the resource list, the canonical and element indexes, the <code>generation</code> counter and the set of stale snapshots) is plain, unsynchronized state. So is the HAPI resource graph the model holds.</li>
+<li><code>getValidationSupport()</code>, <code>snapshot()</code>, <code>expand()</code>, <code>contains()</code>, <code>validate()</code> and <code>evaluate()</code> run inside a <code>BundleClassLoaderScope</code> (loading, <code>resolve()</code>, navigation and the authoring operations do not). The scope sets the thread context class loader to that of the HAPI dependency bundle for the duration of the call and restores the previous one afterwards. The reason is that HAPI finds some implementations with <code>ServiceLoader</code> on the context class loader; under OSGi and Ant that loader cannot see them ("HAPI-2200: No Cache Service Providers found"; see <code>BundleClassLoaderScope</code> and <code>tasks.md</code>). The scope is per thread. It sets the loader unconditionally; it is only a no-op in effect when the caller's loader already is HAPI's.</li>
+</ul>
+<p>What this means in practice: using one model from one thread at a time is the supported case. The code takes locks around the expensive HAPI interactions but does not make the model safe for concurrent mutation, and no test exercises concurrent use. Do not run Epsilon's parallel modules against a conformance model that is being edited, and do not rely on concurrent reads until the open question below is answered.</p>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li><strong>Dependencies, "transitive" or one level.</strong> <code>README.md</code> describes <code>resolveDependencies</code> as resolving "transitive IG dependencies"; the code (<code>ConformanceLoader.loadNpmPackage</code>) and <code>conformance-source-package/spec.md</code> say direct dependencies only. This page follows the code. The README wording should probably be corrected.</li>
+<li><strong>Design D5 says "build once after load".</strong> <code>design.md</code> D5 says "Then build the chain once" after load and the overview says "assembled at load", while its Risks section says "build lazily on first validation/snapshot, not at load" (the last paragraph of D5 is about lazy snapshot generation, not the chain). The code and <code>conformance-validation/spec.md</code> ("Validation engines are built lazily") are lazy. This page follows the code.</li>
+<li><strong>Binding checks offline.</strong> The spec requires that an unavailable binding yields a non-error issue. No test asserts the issue and its severity; the behaviour is whatever the HAPI validator does with this chain. Unverified.</li>
+<li><strong>EVL pre-pass.</strong> Design D7 describes an optional <code>IEvlModule</code> pre-pass and a <code>Validation.issuesOf</code> helper. Neither is in the conformance bundle's sources; only the documented <code>validate()</code> idiom is implemented. Treat the pre-pass as not implemented.</li>
+<li><strong>Concurrent use.</strong> There are no concurrency tests and no documented guarantee for the model's unsynchronized state. Whether Epsilon's parallel EOL/EVL modules are safe with this model is unverified.</li>
+<li><strong>Derived snapshots after a base edit.</strong> The Javadoc says they are not refreshed; whether any user-visible warning exists beyond that was not checked.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../views/development-view.html">Development view</a>: layout, build, test and CI of the bundles that implement this behaviour.</li>
+<li><a href="../views/scenario-view.html">Scenario view</a>: the use cases that run through these flows.</li>
+<li><code>openspec/changes/conformance-on-hapi/design.md</code>: decisions D1 to D9 and their risks.</li>
+<li><code>openspec/changes/conformance-on-hapi/specs/</code>: the requirements for validation, terminology and package sources.</li>
+<li><code>README.md</code>: configuration table and the validation idiom for EVL.</li>
+</ul>
+<p class="generated">Generated from <code>docs/views/process-view.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

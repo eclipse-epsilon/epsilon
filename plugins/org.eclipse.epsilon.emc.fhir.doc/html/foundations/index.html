@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Technical foundations - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="technical-foundations">Technical foundations</h1>
+<p>The foundations section is the precise reference for fhir-emc: how to install it, configure each model type, call every operation, run it headless, and change it. The <a href="../philosophy/index.html">philosophy</a> pages explain why the drivers exist and the <a href="../views/index.html">views</a> show how they are structured; these pages state exactly what the code does, with property names, defaults, operation signatures and error messages checked against the source and tests. Where a behaviour is unverified, unimplemented or only planned in an OpenSpec change, the page says so and lists it under "Open questions". The logical driver is backed by HAPI objects like the conformance driver; <a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a> lists what changed for scripts.</p>
+<h2 id="which-page-answers-which-question">Which page answers which question</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Question</th>
+<th>Page</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>What do I need, and how do I install it in an IDE, a headless runtime or a checkout?</td>
+<td><a href="../foundations/installation.html">Installation</a></td>
+</tr>
+<tr class="even">
+<td>How do I load data, an IG or a logical model for the first time?</td>
+<td><a href="../foundations/getting-started.html">Getting started</a></td>
+</tr>
+<tr class="odd">
+<td>What does property <code>x</code> do, what is its default, and how do I set it in a launch configuration, Ant or Java?</td>
+<td><a href="../foundations/configuration-reference.html">Configuration reference</a></td>
+</tr>
+<tr class="even">
+<td>Which dialog field maps to which key, and what do the dialog messages mean?</td>
+<td><a href="../foundations/configuration-dialogs.html">Configuration dialogs</a></td>
+</tr>
+<tr class="odd">
+<td>How do <code>Patient.allInstances()</code>, <code>p.name</code>, <code>createInstance</code> and <code>store()</code> behave?</td>
+<td><a href="../foundations/instance-driver.html">Instance driver</a></td>
+</tr>
+<tr class="even">
+<td>What do <code>snapshot()</code>, <code>resolve()</code>, <code>createProfile()</code>, <code>addElement()</code> and friends take and return?</td>
+<td><a href="../foundations/conformance-operations.html">Conformance operations</a></td>
+</tr>
+<tr class="odd">
+<td>How is the validation chain built, and how do <code>expand()</code>, <code>contains()</code> and <code>validate()</code> get their answers?</td>
+<td><a href="../foundations/validation-and-terminology.html">Validation and terminology</a></td>
+</tr>
+<tr class="even">
+<td>How do I read and author a logical model, and export FSH?</td>
+<td><a href="../foundations/logical-driver.html">Logical driver</a></td>
+</tr>
+<tr class="odd">
+<td>How do I move scripts from the old Ecore conformance model?</td>
+<td><a href="../foundations/migration-from-ecore.html">Migration from Ecore</a></td>
+</tr>
+<tr class="even">
+<td>How do I move scripts from the old Ecore logical model?</td>
+<td><a href="../foundations/migration-from-ecore-logical.html">Migration from the Ecore logical model</a></td>
+</tr>
+<tr class="odd">
+<td>How do I run this under Ant or in CI, and why does <code>type="FHIR"</code> need the <code>dt</code> bundle?</td>
+<td><a href="../foundations/ant-and-headless.html">Ant and headless</a></td>
+</tr>
+<tr class="even">
+<td>I have an error message or a strange silent result</td>
+<td><a href="../foundations/troubleshooting.html">Troubleshooting</a></td>
+</tr>
+<tr class="odd">
+<td>How do I build, test and propose a change?</td>
+<td><a href="../foundations/developer-guide.html">Developer guide</a></td>
+</tr>
+<tr class="even">
+<td>How do I add an operation, a property, a validation layer, a dialog field or a FHIR version?</td>
+<td><a href="../foundations/extending.html">Extending</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="recommended-order">Recommended order</h2>
+<h3 id="script-author">Script author</h3>
+<ol type="1">
+<li><a href="../foundations/installation.html">Installation</a>, the IDE section.</li>
+<li><a href="../foundations/getting-started.html">Getting started</a>, the tutorial for the model type you need.</li>
+<li><a href="../foundations/instance-driver.html">Instance driver</a>, <a href="../foundations/conformance-operations.html">Conformance operations</a> or <a href="../foundations/logical-driver.html">Logical driver</a> as reference.</li>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a> and <a href="../foundations/configuration-dialogs.html">Configuration dialogs</a> when a model does not load as expected.</li>
+<li><a href="../foundations/troubleshooting.html">Troubleshooting</a> when something fails.</li>
+</ol>
+<h3 id="build-or-ci-engineer">Build or CI engineer</h3>
+<ol type="1">
+<li><a href="../foundations/installation.html">Installation</a>, the headless runtime and package cache sections.</li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless</a>.</li>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a>, the Ant column.</li>
+<li><a href="../foundations/validation-and-terminology.html">Validation and terminology</a> for what needs the network and what the chain loads.</li>
+<li><a href="../foundations/troubleshooting.html">Troubleshooting</a>, the headless and OSGi section.</li>
+</ol>
+<h3 id="contributor">Contributor</h3>
+<ol type="1">
+<li><a href="../foundations/developer-guide.html">Developer guide</a>.</li>
+<li><a href="../foundations/extending.html">Extending</a>.</li>
+<li>The <a href="../views/index.html">views</a>, in particular the <a href="../views/logical-view.html">logical view</a> and <a href="../views/development-view.html">development view</a>.</li>
+<li>The driver reference for the area you change, and its "Open questions".</li>
+</ol>
+<h2 id="conventions-on-these-pages">Conventions on these pages</h2>
+<ul>
+<li>Statements marked <em>(run)</em> come from executing a snippet; others come from reading code, tests, manifests or scripts. Each page names the test that covers a behaviour where one exists.</li>
+<li>Snippets are taken from tests and examples; an adapted snippet is marked as adapted and names its source.</li>
+<li>Diagrams are in <span class="repo"><code>docs/diagrams</code></span> (<code>docs/README.md</code>).</li>
+</ul>
+<h2 id="defects-found-while-writing">Defects found while writing</h2>
+<p>These were found while the pages were written and have been fixed in the same change; each page describes the current behaviour.</p>
+<ul>
+<li>Repeating properties (<code>p.name</code>) returned <code>null</code> when absent and the bare element for one value; they are now always a collection (<a href="../foundations/instance-driver.html">Instance driver</a>).</li>
+<li><code>new FHIR!HumanName</code> and <code>new FHIR!`Patient.Communication` </code> failed with <code>EolTypeNotFoundException</code> because <code>hasType</code> did not cover datatypes and backbone elements; enum literals such as <code>FHIR!ServiceRequestStatus#active</code> could not be resolved (<a href="../foundations/instance-driver.html">Instance driver</a>).</li>
+<li><code>FhirModel.store()</code> returned <code>true</code> with no source, because an unset property reads as <code>""</code> (<a href="../foundations/configuration-reference.html">Configuration reference</a>).</li>
+<li>The "Resource types" tooltip said an empty value loads every type; the server source loads only <code>Patient</code> and <code>Observation</code>, and the tooltip now says so (<a href="../foundations/configuration-reference.html">Configuration reference</a>).</li>
+<li><code>FhirModelLoadTask</code>, <code>FhirConformanceModelLoadTask</code> and <code>FhirLogicalModelLoadTask</code> are not what the Ant task calls; their Javadoc said so wrongly and now says what they are, plain Java helpers (<a href="../foundations/ant-and-headless.html">Ant and headless</a>).</li>
+<li><code>ant/build.xml</code> read a <code>resources</code> directory that does not exist; it now reads the repository's sample resources (<a href="../foundations/ant-and-headless.html">Ant and headless</a>).</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../index.html">Documentation home</a></li>
+<li><a href="../philosophy/index.html">Philosophy overview</a></li>
+<li><a href="../views/index.html">Views overview</a></li>
+<li><span class="repo">How these docs are organised</span> (<code>docs/README.md</code>)</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/index.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

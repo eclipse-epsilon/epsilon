@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html>
+<head><title>FHIR Conformance Model Configuration — FHIR EMC Driver</title></head>
+<body>
+<h1>Configuring a FHIR Conformance Model</h1>
+
+<p>Choose <em>Add &gt; FHIR Conformance</em> on the <em>Models</em> tab of an Epsilon launch configuration to open this
+dialog. It configures the <code>FHIRConformance</code> model type, which loads conformance resources
+(StructureDefinition, ValueSet, CodeSystem, ...) from a directory, a package file or the FHIR package cache.
+Every field is stored under the property key shown below.</p>
+
+<p><img src="images/dialogs/conformance-default.png" alt="A new FHIR conformance model dialog: no source yet, so the title area shows an error and OK is disabled"/></p>
+
+<p>The same dialog configured with a package from the package cache, its dependencies and a terminology server:</p>
+<p><img src="images/dialogs/conformance-filled.png" alt="The FHIR conformance model dialog configured with the package hl7.fhir.au.base 6.0.0, resolve dependencies and a terminology server"/></p>
+
+<h2>Identification</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>Meaning</th></tr>
+<tr><td>Name</td><td><code>name</code></td><td>empty</td><td>The name by which scripts refer to the model.</td></tr>
+<tr><td>Aliases</td><td><code>aliases</code></td><td>empty</td><td>Further names, separated by commas.</td></tr>
+</table>
+
+<h2>Sources</h2>
+<p>At least one source is required. When several are given, all are loaded into the same model, in the order directory,
+package file, package id, package ids.</p>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>When it matters</th></tr>
+<tr><td>Directory</td><td><code>conformanceDirectory</code></td><td>empty</td>
+    <td>A directory of <code>.json</code> and <code>.xml</code> conformance resources.</td></tr>
+<tr><td>Package file</td><td><code>packageFile</code></td><td>empty</td>
+    <td>A FHIR NPM package (<code>.tgz</code>), for example the package of an implementation guide.</td></tr>
+<tr><td>Package id</td><td><code>packageId</code></td><td>empty</td>
+    <td>A package from the FHIR package cache (<code>~/.fhir/packages</code>), for example <code>hl7.fhir.au.base</code>.
+        A package that is not cached is downloaded.</td></tr>
+<tr><td>Package version</td><td><code>packageVersion</code></td><td>empty</td>
+    <td>The version of the package id. Empty loads the latest version. Without a package id it is ignored, and the title area warns; clear it or enter the id.</td></tr>
+<tr><td>Package ids</td><td><code>packageIds</code></td><td>empty</td>
+    <td>Several cached packages, comma-separated, each as <code>id</code> or <code>id#version</code>.</td></tr>
+<tr><td>Resolve dependencies of packages</td><td><code>resolveDependencies</code></td><td>off</td>
+    <td>Also load the direct dependencies of every package. Disabled while no package file, id or ids is set.</td></tr>
+</table>
+
+<h2>Engine</h2>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Key</th><th>Default</th><th>When it matters</th></tr>
+<tr><td>FHIR version</td><td><code>fhirVersion</code></td><td><code>R4</code></td>
+    <td>Always. <code>R4</code> or <code>R5</code>; any other value fails the load.</td></tr>
+<tr><td>Use the FHIR core specification</td><td><code>useBaseSpec</code></td><td>on</td>
+    <td>Makes the FHIR core package (<code>hl7.fhir.r4.core</code> or <code>hl7.fhir.r5.core</code>, read from the package cache)
+        available to snapshot generation and terminology.</td></tr>
+<tr><td>Generate missing snapshots on load</td><td><code>generateSnapshots</code></td><td>off</td>
+    <td>Generates the snapshot of every StructureDefinition that has none at the end of load, instead of on first use. Without the
+        core specification the load fails for a profile whose base is not among the loaded resources; the dialog warns about it.</td></tr>
+<tr><td>Terminology server</td><td><code>terminologyServer</code></td><td>empty</td>
+    <td>The base URL of a terminology server for what the loaded resources cannot answer. Empty means no network access.
+        Must be an http or https URL.</td></tr>
+</table>
+<p>The driver reads the model when it loads and does not write it back, so the dialog has no <em>Load/Store</em> options.</p>
+
+<h2>Browsing for the directory and the package file</h2>
+<p><em>Browse Workspace...</em> picks a resource of the Eclipse workspace and stores its <strong>location on disk</strong>
+(an absolute path). The conformance driver does resolve relative paths against the workspace, but not a workspace path with a
+leading slash such as <code>/project/folder</code>: on Linux and macOS it treats that as an absolute file-system path.
+A relative path typed by hand, without the leading slash, is resolved against the workspace. <em>Browse File System...</em>
+picks any path.</p>
+
+<h2>Validation</h2>
+<p>The dialog shows the first problem in its title area and disables <em>OK</em> while there is an error:</p>
+<ul>
+<li>no source: none of directory, package file, package id or package ids is set (the driver would load an empty model);</li>
+<li>a terminology server that is not an http or https URL (the driver would fail on first use);</li>
+<li>an unsupported FHIR version (this one the driver enforces).</li>
+</ul>
+<p>Warnings do not block <em>OK</em>: a package version without a package id, and snapshot generation without the core specification.</p>
+
+<p><img src="images/dialogs/conformance-error.png" alt="The FHIR conformance model dialog with a terminology server that is not an http or https URL; the title area shows the error and OK is disabled"/></p>
+</body>
+</html>

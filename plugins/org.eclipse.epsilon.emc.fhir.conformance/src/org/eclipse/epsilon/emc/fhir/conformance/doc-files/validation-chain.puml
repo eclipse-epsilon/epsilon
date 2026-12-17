@@ -1,0 +1,22 @@
+@startuml
+!pragma layout smetana
+title Validation-support chain built by ConformanceEngine (lookup order)
+
+rectangle "1. PrePopulatedValidationSupport\nthe model's resources\n(snapshotless StructureDefinitions as shield copies)" as L1
+rectangle "2. Base specification\nhl7.fhir.rN.core from the package cache\n(useBaseSpec; read once, kept across rebuilds)" as L2
+rectangle "3. SnapshotGeneratingValidationSupport" as L3
+rectangle "4. RemoteTerminologyServiceValidationSupport\nonly if terminologyServer is set" as L4
+rectangle "5. InMemoryTerminologyServerValidationSupport" as L5
+rectangle "6. CommonCodeSystemsTerminologyService" as L6
+
+L1 -down-> L2
+L2 -down-> L3
+L3 -down-> L4
+L4 -down-> L5
+L5 -down-> L6
+note right of L1
+  built on first use;
+  rebuilt when the model's
+  generation counter moved on
+end note
+@enduml

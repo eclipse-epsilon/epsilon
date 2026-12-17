@@ -40,6 +40,12 @@
     <module>org.eclipse.epsilon.emc.emf.decorator.dt</module>
     <module>org.eclipse.epsilon.emc.emf.dt</module>
     <module>org.eclipse.epsilon.emc.emf.virtual</module>
+    <module>org.eclipse.epsilon.emc.fhir.deps</module>
+    <module>org.eclipse.epsilon.emc.fhir</module>
+    <module>org.eclipse.epsilon.emc.fhir.logical</module>
+    <module>org.eclipse.epsilon.emc.fhir.conformance</module>
+    <module>org.eclipse.epsilon.emc.fhir.dt</module>
+    <module>org.eclipse.epsilon.emc.fhir.doc</module>
     <module>org.eclipse.epsilon.emc.graphml</module>
     <module>org.eclipse.epsilon.emc.graphml.dt</module>
     <module>org.eclipse.epsilon.emc.html</module>

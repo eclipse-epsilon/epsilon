@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Ant and headless use - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="ant-and-headless-use">Ant and headless use</h1>
+<p>This page is the reference for running the three fhir-emc model types without the Eclipse workbench: through Epsilon's Ant tasks under the headless Eclipse Ant runner, in CI, and from a plain JVM. It lists the load parameters of each model type, explains how <code>&lt;epsilon.loadModel type="..."&gt;</code> finds a driver, why headless runs need the <code>dt</code> bundle and sometimes a shim for operation contributors, and gives a verified build file and a troubleshooting table. Why the drivers exist is in <a href="../philosophy/index.html">Philosophy</a>; what happens inside a loaded conformance model is in the <a href="../views/process-view.html">process view</a>. The Eclipse help page <a href="../foundations/ant-and-headless.html">Ant Tasks</a> covers only the <code>FHIR</code> type.</p>
+<p>Epsilon facts below (<code>LoadModelTask</code>, <code>EclipseHost</code>, <code>ModelTypeExtension</code>) were read in the sources of the Epsilon interim build <code>2.9.0.202610022019</code> and in a local Epsilon checkout (commit <code>d86ccdf</code>). They are Epsilon behaviour, not fhir-emc behaviour, and can change with an Epsilon release.</p>
+<h2 id="what-headless-means-here">What "headless" means here</h2>
+<p>Epsilon's Ant tasks (<code>epsilon.loadModel</code>, <code>epsilon.eol</code>, <code>epsilon.evl</code>, <code>epsilon.etl</code>, <code>epsilon.egl</code>, <code>epsilon.storeModel</code>, <code>epsilon.disposeModels</code>, ...) are not registered with a plain Ant installation. They are contributed by the <code>org.eclipse.epsilon.workflow</code> bundle at the <code>org.eclipse.ant.core.antTasks</code> extension point, so they exist only inside an Eclipse runtime. The way to run them without a UI is Eclipse's Ant application:</p>
+<pre class="bash"><code>eclipse -nosplash -consoleLog -data &lt;scratch-workspace&gt; \
+  -application org.eclipse.ant.core.antRunner \
+  -buildfile build.xml &lt;target&gt;</code></pre>
+<p>This is the command in <code>examples/logical-model-from-csv/run.sh</code>. Running such a build file with the system <code>ant</code> fails because the tasks are unknown (<code>examples/logical-model-from-csv/README.md</code>: "plain system <code>ant</code> has no idea what they are").</p>
+<p>The tests use the same runner programmatically: <code>AntSupport.run</code> in <code>tests/org.eclipse.epsilon.emc.fhir.osgi</code> calls <code>org.eclipse.ant.core.AntRunner</code>, "the implementation of <code>eclipse -application org.eclipse.ant.core.antRunner</code>", inside Equinox.</p>
+<h2 id="model-types-and-their-load-parameters">Model types and their load parameters</h2>
+<p><code>&lt;parameter name="..." value="..."/&gt;</code> elements of <code>epsilon.loadModel</code> are collected into a <code>StringProperties</code> object and passed to the model's <code>load(StringProperties)</code>. Each driver reads its own keys; every key not listed is ignored without warning. Three generic keys come from Epsilon's <code>Model.load</code> and work for all three types: <code>name</code>, <code>readOnLoad</code>, <code>storeOnDisposal</code>, plus <code>aliases</code> (comma-separated).</p>
+<h3 id="fhir-class-orgeclipseepsilonemcfhirfhirmodel"><code>FHIR</code> (class <code>org.eclipse.epsilon.emc.fhir.FhirModel</code>)</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fhirVersion</code></td>
+<td><code>R4</code></td>
+<td><code>R5</code> (any case) selects R5; every other value silently selects R4.</td>
+</tr>
+<tr class="even">
+<td><code>sourceType</code></td>
+<td><code>file</code></td>
+<td><code>file</code> or <code>server</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>directory</code></td>
+<td>none</td>
+<td>Directory of FHIR files. Used when <code>sourceType</code> is not <code>server</code>, or when <code>serverUrl</code> is missing.</td>
+</tr>
+<tr class="even">
+<td><code>serverUrl</code></td>
+<td>none</td>
+<td>Base URL, used only with <code>sourceType=server</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>resourceTypes</code></td>
+<td>all</td>
+<td>Comma-separated type filter for the server source.</td>
+</tr>
+</tbody>
+</table>
+<p>Verified in <code>FhirModel.load</code>. With neither a usable <code>directory</code> nor a <code>serverUrl</code>, <code>load</code> returns without error and the model is empty; this is how the example builds create an empty target model. <code>FhirModel.load</code> does not read <code>readOnLoad</code>: a <code>directory</code> is loaded whatever its value. A failed read is reported as an <code>EolModelLoadingException</code> wrapping the cause.</p>
+<h3 id="fhirconformance-class-orgeclipseepsilonemcfhirconformancefhirconformancemodel"><code>FHIRConformance</code> (class <code>org.eclipse.epsilon.emc.fhir.conformance.FhirConformanceModel</code>)</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fhirVersion</code></td>
+<td><code>R4</code></td>
+<td><code>R4</code> or <code>R5</code>. Anything else fails the load: <code>Unsupported fhirVersion '&lt;value&gt;': expected R4 or R5</code>.</td>
+</tr>
+<tr class="even">
+<td><code>conformanceDirectory</code></td>
+<td>none</td>
+<td>Directory of <code>.json</code>/<code>.xml</code> conformance resources. Relative paths go through Epsilon's path resolver.</td>
+</tr>
+<tr class="odd">
+<td><code>packageFile</code></td>
+<td>none</td>
+<td>A <code>.tgz</code> FHIR package file.</td>
+</tr>
+<tr class="even">
+<td><code>packageId</code>, <code>packageVersion</code></td>
+<td>none</td>
+<td>A package from the FHIR package cache (<code>~/.fhir/packages</code>); not cached means it is fetched from the registry.</td>
+</tr>
+<tr class="odd">
+<td><code>packageIds</code></td>
+<td>none</td>
+<td>Comma-separated <code>id#version</code> entries.</td>
+</tr>
+<tr class="even">
+<td><code>resolveDependencies</code></td>
+<td><code>false</code></td>
+<td>Also load the package's dependencies.</td>
+</tr>
+<tr class="odd">
+<td><code>useBaseSpec</code></td>
+<td><code>true</code></td>
+<td>Make the FHIR core package available to snapshots and terminology; reads it from the package cache only.</td>
+</tr>
+<tr class="even">
+<td><code>generateSnapshots</code></td>
+<td><code>false</code></td>
+<td>Generate missing snapshots at the end of load.</td>
+</tr>
+<tr class="odd">
+<td><code>terminologyServer</code></td>
+<td>unset</td>
+<td>Terminology server for what the loaded resources cannot answer. Unset: no network access.</td>
+</tr>
+</tbody>
+</table>
+<p>Verified in <code>FhirConformanceModel.load</code> and <code>FhirConformanceModel.DEFAULT_*</code>. A blank value counts as unset. Sources are loaded in the order <code>conformanceDirectory</code>, <code>packageFile</code>, <code>packageId</code>, <code>packageIds</code>. The load-time errors are listed in the <a href="#troubleshooting">troubleshooting table</a>. Semantics of each source are in the <a href="../views/process-view.html#1-loading-a-conformance-model">process view</a>.</p>
+<h3 id="fhirlogicalmodel-class-orgeclipseepsilonemcfhirlogicalfhirlogicalmodeldriver"><code>FHIRLogicalModel</code> (class <code>org.eclipse.epsilon.emc.fhir.logical.FhirLogicalModelDriver</code>)</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>logicalModelDirectory</code></td>
+<td>none</td>
+<td>Directory of logical-model StructureDefinition <code>.json</code> and <code>.xml</code> files, read when <code>readOnLoad</code> is true.</td>
+</tr>
+<tr class="even">
+<td><code>fhirVersion</code></td>
+<td><code>R4</code></td>
+<td><code>R5</code> selects R5; any other value selects R4.</td>
+</tr>
+<tr class="odd">
+<td><code>readOnLoad</code></td>
+<td><code>true</code></td>
+<td><code>false</code> creates an empty model; the directory is not read.</td>
+</tr>
+</tbody>
+</table>
+<p>Verified in <code>FhirLogicalModelDriver.load</code> and <code>loadModel</code>. A <code>logicalModelDirectory</code> that is not a directory is skipped without an error. The driver holds HAPI objects (<code>StructureDefinition</code> with <code>kind=logical</code>); see the <a href="../foundations/logical-driver.html">logical driver</a>.</p>
+<h3 id="the-loadtask-classes">The <code>*LoadTask</code> classes</h3>
+<p><code>FhirModelLoadTask</code>, <code>FhirConformanceModelLoadTask</code> and <code>FhirLogicalModelLoadTask</code> each have one static method, <code>createModel(String name, StringProperties properties)</code>: it creates the model, calls <code>setName(name)</code> and <code>load(properties, (String) null)</code>, and returns it. Their Javadoc used to say they are "registered as model type ... in <code>plugin.xml</code>" and used by the Ant workflow. That was never true: no <code>plugin.xml</code>, manifest or other file in the repository names them (searched bundles, tests, <code>ant/</code>, <code>examples/</code>), and <code>LoadModelTask</code> never calls them (see the next section); Ant goes through <code>load(properties, resolver)</code> with its own resolver. The Javadoc now says so. <code>FhirConformanceModelLoadTask</code> is used by two Java tests (<code>FhirConformanceEngineTest</code>, <code>FhirConformanceEolTest</code>); <code>FhirModelLoadTask</code> and <code>FhirLogicalModelLoadTask</code> have no caller at all, so they are dead code kept as Java conveniences, not deleted. The <code>OSGi</code> smoke tests load through the type registration instead.</p>
+<h2 id="how-type-is-resolved">How <code>type="..."</code> is resolved</h2>
+<p><img src="../images/diagrams/headless-type-resolution.svg" alt="Sequence: the Ant task asks EclipseHost, which asks ModelTypeExtension.forType, which scans the extension registry for a modelType element declared in the dt bundle&#39;s plugin.xml, and instantiates the model class" /></p>
+<p><em>Headless resolution of a model type. The only place the three FHIR types are declared for this lookup is the <code>dt</code> bundle.</em></p>
+<ol type="1">
+<li><code>LoadModelTask.loadModel()</code> calls <code>HostManager.getHost().createModel(type)</code>. Inside Eclipse the host is <code>EclipseHost</code>; outside it is <code>DefaultHost</code>, whose <code>createModel</code> returns <code>null</code>.</li>
+<li><code>EclipseHost.createModel</code> calls <code>ModelTypeExtension.forType(type).createModel()</code>.</li>
+<li><code>forType</code> reads every element of the extension point <code>org.eclipse.epsilon.common.dt.modelType</code> and returns the first whose <code>type</code> attribute equals the requested type, ignoring case (<code>type="fhirconformance"</code> also resolves).</li>
+<li><code>createModel</code> calls <code>createExecutableExtension("class")</code>, so the model class needs a public no-argument constructor and is instantiated by the bundle that declares the extension.</li>
+<li><code>LoadModelTask</code> calls <code>model.load(properties)</code> and then <code>model.setName(name)</code>. If <code>load</code> throws, the task calls <code>setStoredOnDisposal(false)</code> and <code>dispose()</code> on the model and fails with a <code>BuildException</code>.</li>
+</ol>
+<p>The declarations are in <code>bundles/org.eclipse.epsilon.emc.fhir.dt/plugin.xml</code>:</p>
+<table>
+<thead>
+<tr class="header">
+<th><code>type</code></th>
+<th><code>class</code></th>
+<th>Dialog (IDE only)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FHIR</code></td>
+<td><code>org.eclipse.epsilon.emc.fhir.FhirModel</code></td>
+<td><code>FhirModelConfigurationDialog</code></td>
+</tr>
+<tr class="even">
+<td><code>FHIRConformance</code></td>
+<td><code>org.eclipse.epsilon.emc.fhir.conformance.FhirConformanceModel</code></td>
+<td><code>ConformanceModelConfigurationDialog</code></td>
+</tr>
+<tr class="odd">
+<td><code>FHIRLogicalModel</code></td>
+<td><code>org.eclipse.epsilon.emc.fhir.logical.FhirLogicalModelDriver</code></td>
+<td><code>LogicalModelConfigurationDialog</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="why-this-lives-in-the-dt-bundle">Why this lives in the <code>dt</code> bundle</h3>
+<p>The <code>plugin.xml</code> comment gives the reason: <code>class</code> and <code>dialog</code> are both instantiated from the declaring bundle, which therefore has to see the drivers and the dialogs, and each type must be declared exactly once or it shows twice in the launch-configuration picker. The driver bundles' own <code>plugin.xml</code> files carry a comment pointing here and declare no <code>common.dt.modelType</code> extension (<code>FhirConformanceEolTest.pluginXmlRegistersModelTypeUnderBothExtensionPoints</code> was changed to assert exactly that, per <code>openspec/changes/fhir-emc-config-dialogs/tasks.md</code>, 1.2).</p>
+<p>Consequence for headless runtimes: <strong>the <code>org.eclipse.epsilon.emc.fhir.dt</code> bundle must be installed and resolved, even though no dialog is ever shown.</strong> Without it <code>forType</code> finds nothing. It is part of the feature <code>org.eclipse.epsilon.emc.fhir.feature</code>, so installing the feature (as <code>examples/logical-model-from-csv/setup-epsilon.sh</code> does) is enough. The bundle requires <code>org.eclipse.ui</code>, <code>org.eclipse.jface</code> and <code>org.eclipse.swt</code>, which an Eclipse SDK base provides. Whether it resolves on a machine with no display is not verified here. <code>AntModelTypeTest</code> lists <code>org.eclipse.epsilon.emc.fhir.dt</code> in <code>Require-Bundle</code> for exactly this reason.</p>
+<p>The drivers also register <code>org.eclipse.epsilon.eol.modelTypes</code> (conformance, logical) and <code>org.eclipse.epsilon.eol.engine.modelType</code> (core). No declaration of an extension point named <code>org.eclipse.epsilon.eol.modelTypes</code> was found in the Epsilon checkout or in the plugin manifests of the interim build, and <code>epsilon.loadModel</code> does not read it. Their history: the drivers once registered only there, so the types never resolved (<code>AntModelTypeTest</code> Javadoc).</p>
+<h3 id="unknown-or-unresolvable-types">Unknown or unresolvable types</h3>
+<p><code>forType</code> returns <code>null</code> for an unknown type, and <code>EclipseHost.createModel</code> dereferences the result, so, by reading the code, the task fails with a <code>NullPointerException</code> rather than a descriptive message. <code>AntModelTypeTest.anUnregisteredTypeStillFails</code> asserts only that the run fails with a <code>CoreException</code>. The descriptive message ("Could not instantiate a model of type ...") is thrown only on the <code>DefaultHost</code> path. The task's <code>impl</code> attribute (a fully qualified model class name) does not help here: Epsilon's <code>LoadModelTask.loadModel()</code> calls <code>createModel(type)</code> first and consults <code>impl</code> only afterwards, so under <code>EclipseHost</code> the failure comes before <code>impl</code> is read. <code>impl</code> matters only on the <code>DefaultHost</code> path, where <code>createModel</code> returns <code>null</code>. No example here uses it. (Checked against the Epsilon source in <code>~/git/epsilon</code>, not by a test in this repository.)</p>
+<h2 id="operation-contributors-in-headless-runs">Operation contributors in headless runs</h2>
+<p>Operations such as <code>sd.snapshot()</code>, <code>vs.expand()</code>, <code>vs.contains(system, code)</code>, <code>resource.validate()</code>, <code>x.evaluate(fhirpath)</code>, <code>canonical.resolve()</code> and the authoring operations are not model methods; they are <code>OperationContributor</code> classes registered at the extension point <code>org.eclipse.epsilon.common.dt.operationContributor</code> in the conformance and logical <code>plugin.xml</code> files. Which classes are registered is shown in those files; this page does not repeat the operation reference.</p>
+<p>Epsilon's interactive launch path reads that extension point. The headless Ant tasks did not, until the interim build <code>2.9.0.202610022019</code>: from that version <code>ExecutableModuleTask.configureModule</code> calls <code>Host.addOperationContributors</code>, which <code>EclipseHost</code> implements by running the same discovery as the interactive path (Epsilon commit <code>5194d78</code>, 2026-09-02). Behaviour by version:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Epsilon</th>
+<th><code>expand()</code> etc. in <code>epsilon.eol</code> / <code>epsilon.evl</code> / <code>epsilon.egl</code></th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Interim <code>2.9.0.202610022019</code> or later</td>
+<td>Found</td>
+<td>Nothing.</td>
+</tr>
+<tr class="even">
+<td>Earlier (<code>2.9.0.202608041558</code> was checked)</td>
+<td><code>Method 'expand' not found for: ValueSet[...]</code></td>
+<td>Call the shim first.</td>
+</tr>
+</tbody>
+</table>
+<p>The record is in <code>openspec/changes/conformance-on-hapi/tasks.md</code> (task 6.3 notes): the old interim build is no longer in the p2 repository, so the shim "could not be shown working under an old Epsilon's Ant tasks"; its behaviour is covered by <code>OperationContributorInstallTest</code> on a context with no contributors.</p>
+<h3 id="the-shim-fhiroperationcontributorsinstall">The shim: <code>FhirOperationContributors.install()</code></h3>
+<p><code>org.eclipse.epsilon.emc.fhir.FhirOperationContributors</code> registers on the running module's context every contributor found at the extension point whose class the context does not already hold. It is registered as an Epsilon tool (extension <code>org.eclipse.epsilon.common.dt.tool</code> in the core bundle's <code>plugin.xml</code>) so that <code>Native</code> can resolve it under the Ant runner. Call it at the top of the script:</p>
+<pre class="eol"><code>new Native(&quot;org.eclipse.epsilon.emc.fhir.FhirOperationContributors&quot;).install();</code></pre>
+<p>(From <code>AntContributorDiscoveryTest.INSTALL</code> and the first lines of <code>examples/conformance-reporting/mustsupport-analysis.eol</code>.)</p>
+<table>
+<thead>
+<tr class="header">
+<th>Aspect</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Returns</td>
+<td>The number of contributors registered by this call, as an integer.</td>
+</tr>
+<tr class="even">
+<td>Idempotent</td>
+<td>Yes: a second call adds nothing (<code>installingTwiceIsHarmless</code>, <code>OperationContributorInstallTest</code>).</td>
+</tr>
+<tr class="odd">
+<td>On a newer Epsilon</td>
+<td>Registers nothing, because the contributors are already present. Safe to leave in.</td>
+</tr>
+<tr class="even">
+<td>Outside OSGi</td>
+<td>Registers nothing and returns 0 (no extension registry).</td>
+</tr>
+<tr class="odd">
+<td>Failure</td>
+<td><code>IllegalStateException</code>: <code>Could not instantiate the operation contributor &lt;class&gt; registered by &lt;bundle&gt;</code>.</td>
+</tr>
+<tr class="even">
+<td>From Java</td>
+<td><code>FhirOperationContributors.install(IEolContext)</code>; a <code>null</code> context throws <code>IllegalArgumentException</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The class Javadoc says to delete it once every supported Epsilon discovers contributors. The example scripts in <code>examples/conformance-reporting/</code> still call it.</p>
+<p>The test <code>withoutThePreambleTheOperationsAreNotFound</code> pins the gap: it expects the <code>Method 'expand' not found</code> failure and is skipped, not failed, when Epsilon already discovers contributors.</p>
+<h3 id="model-ref-hands-scripts-a-modelreference"><code>&lt;model ref&gt;</code> hands scripts a <code>ModelReference</code></h3>
+<p>Inside an <code>epsilon.eol</code>/<code>evl</code>/<code>etl</code>/<code>egl</code> task, the repository of the module holds a <code>ModelReference</code> (a <code>ReflectiveModelReference</code> for reflective models) wrapping the project's model, not the model itself. Contributors therefore unwrap it (<code>ConformanceModels.unwrap</code>) before testing <code>instanceof FhirConformanceModel</code>. This matters if you write your own contributor for these models.</p>
+<p>HAPI also needs its own class loader as the thread context loader, because Ant's differs; the conformance operations set it for the duration of the call (<code>BundleClassLoaderScope</code>). Without that, validation fails with <code>HAPI-2200: No Cache Service Providers found</code> (see the table below). You need to do nothing, but code that calls HAPI directly from a script through <code>Native</code> does not get this scope.</p>
+<h2 id="using-model-ref-in-the-engine-tasks">Using <code>&lt;model ref&gt;</code> in the engine tasks</h2>
+<p><code>&lt;model ref="NAME"/&gt;</code> names a model loaded earlier by <code>epsilon.loadModel</code> in the same build. Inside the module the model is addressed by its own name; two optional attributes change this (Epsilon <code>ModelNestedElement</code> and <code>ExecutableModuleTask</code>):</p>
+<table>
+<thead>
+<tr class="header">
+<th>Attribute</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ref</code></td>
+<td>The model's name in the project repository. An unknown name fails with <code>Model '&lt;name&gt;' not found</code>.</td>
+</tr>
+<tr class="even">
+<td><code>as</code></td>
+<td>Rename the model inside this module. ETL uses <code>Source</code> and <code>Target</code>: <code>&lt;model ref="Spec" as="Source"/&gt;</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>alias</code></td>
+<td>Comma-separated extra names for the model in this module.</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr class="header">
+<th>Task</th>
+<th><code>src</code></th>
+<th>Notes from the repository's own builds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>epsilon.eol</code></td>
+<td>script file, or inline CDATA</td>
+<td><code>setBeans="true"</code> exposes <code>project</code> so the script can call <code>project.setProperty(...)</code> (<code>AntModelTypeTest</code>).</td>
+</tr>
+<tr class="even">
+<td><code>epsilon.evl</code></td>
+<td><code>.evl</code> file</td>
+<td><code>failOnErrors="true"</code> fails the build when a constraint is unsatisfied (<code>AntModelTypeTest.evlAndEglAcceptTheModelRef</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>epsilon.egl</code></td>
+<td><code>.egl</code> file</td>
+<td><code>target</code> is the output file.</td>
+</tr>
+<tr class="even">
+<td><code>epsilon.etl</code></td>
+<td><code>.etl</code> file</td>
+<td>Source and target by <code>as</code>. <code>fhir-helpers.eol</code> must be <code>import</code>ed from each ETL file: operations defined in a separate <code>epsilon.eol</code> task do not carry over into a later task's module (<code>examples/servicerequest-protocol-testing/README.md</code>, item 3).</td>
+</tr>
+</tbody>
+</table>
+<p>Other tasks used by the examples: <code>epsilon.storeModel</code> (<code>model</code>, <code>target</code>), which calls the model's <code>store(location)</code>; for <code>FHIR</code> the location is a directory and a write failure makes <code>store</code> return <code>false</code>; and <code>epsilon.disposeModels</code>, which should end each build (the examples put it in a <code>cleanup</code> target).</p>
+<h2 id="a-complete-verified-build-file">A complete, verified build file</h2>
+<p>The file below loads a <code>FHIRConformance</code> model, then runs EVL and EGL against it and uses the contributor shim for the one operation that needs it. It is adapted from <code>AntModelTypeTest.evlAndEglAcceptTheModelRef</code> and <code>AntContributorDiscoveryTest.expandInAntTask</code>, which run these tasks through the headless Ant runner in CI (job <code>osgi-test</code>). The test fixture directory is replaced by <code>${models}</code> and the profile and value set by whatever your directory holds.</p>
+<pre class="xml"><code>&lt;project default=&quot;main&quot;&gt;
+  &lt;target name=&quot;main&quot;&gt;
+    &lt;epsilon.loadModel name=&quot;C&quot; type=&quot;FHIRConformance&quot;&gt;
+      &lt;parameter name=&quot;conformanceDirectory&quot; value=&quot;${models}&quot;/&gt;
+      &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+      &lt;parameter name=&quot;useBaseSpec&quot; value=&quot;false&quot;/&gt;
+    &lt;/epsilon.loadModel&gt;
+
+    &lt;epsilon.evl src=&quot;check.evl&quot; failOnErrors=&quot;true&quot;&gt;
+      &lt;model ref=&quot;C&quot;/&gt;
+    &lt;/epsilon.evl&gt;
+
+    &lt;epsilon.egl src=&quot;report.egl&quot; target=&quot;report.txt&quot;&gt;
+      &lt;model ref=&quot;C&quot;/&gt;
+    &lt;/epsilon.egl&gt;
+
+    &lt;epsilon.eol setBeans=&quot;true&quot;&gt;
+      &lt;![CDATA[
+      new Native(&quot;org.eclipse.epsilon.emc.fhir.FhirOperationContributors&quot;).install();
+      var valueSet = ValueSet.all.first();
+      project.setProperty(&quot;size&quot;, valueSet.expand().size().asString());
+      ]]&gt;
+      &lt;model ref=&quot;C&quot;/&gt;
+    &lt;/epsilon.eol&gt;
+    &lt;echo&gt;expansion size: ${size}&lt;/echo&gt;
+
+    &lt;epsilon.disposeModels/&gt;
+  &lt;/target&gt;
+&lt;/project&gt;</code></pre>
+<p>with <code>check.evl</code> (from the same test):</p>
+<pre class="eol"><code>context StructureDefinition {
+  constraint HasUrl { check : self.url.isDefined() message : &#39;no url&#39; }
+}</code></pre>
+<p>and <code>report.egl</code>:</p>
+<pre><code>[%=StructureDefinition.all.size()%] profile(s), [%=ValueSet.all.size()%] value set(s)</code></pre>
+<p>Run it with <code>-Dmodels=/path/to/conformance/resources</code> after the usual antRunner arguments. <code>useBaseSpec=false</code> keeps the run independent of the FHIR package cache; <code>expand()</code> then works only for value sets whose code systems are loaded in the same model, as in the test fixture. For a profile that needs a snapshot, leave <code>useBaseSpec</code> at its default and populate the cache first (see <a href="#running-in-ci">CI</a>).</p>
+<p>The core and logical types differ only in their parameters; the test versions are <code>AntModelTypeTest.coreFhirModelTypeResolvesAndLoads</code> and <code>logicalModelTypeResolvesAndLoads</code>.</p>
+<h2 id="the-example-build-files">The example build files</h2>
+<table>
+<thead>
+<tr class="header">
+<th>File</th>
+<th>Types</th>
+<th>Run with</th>
+<th>Notes and known defects</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ant/build.xml</code></td>
+<td><code>FHIR</code></td>
+<td>antRunner</td>
+<td>Loads the sample resources in <code>bundles/org.eclipse.epsilon.emc.fhir.test/resources</code> (property <code>resources.dir</code>, <code>${basedir}/../bundles/...</code>; override with <code>-Dresources.dir=/your/files</code>), lists each patient's names and runs <code>validate-fhir.evl</code>. Run with the antRunner on the plug-in runtime of this repository (the <code>type="FHIR"</code> lookup needs the <code>dt</code> bundle): <code>Found 3 patients</code>, the three names, <code>Found 1 observations</code>, <code>Errors : 0</code>; with an extra <code>{"resourceType":"Patient","id":"no-name"}</code> in the directory, <code>Errors : 2</code> (no name, no gender). Earlier it pointed at <code>${basedir}/resources</code>, which does not exist under <code>ant/</code>, so it loaded nothing.</td>
+</tr>
+<tr class="even">
+<td><code>examples/conformance-reporting/build.xml</code></td>
+<td><code>FHIRConformance</code></td>
+<td>antRunner</td>
+<td>Loads <code>hl7.fhir.au.core#2.0.0</code> with <code>resolveDependencies</code>; needs the package cache. Its README says <code>ant -f build.xml</code>, which does not work for the reason given above; use the antRunner command. The scripts call the shim themselves.</td>
+</tr>
+<tr class="odd">
+<td><code>examples/logical-model-from-csv/build.xml</code></td>
+<td><code>CSV</code>, <code>FHIRLogicalModel</code></td>
+<td><code>./run.sh main</code></td>
+<td>The only example with a runner script. <code>CSV</code> is Epsilon's own driver, loaded through the same <code>epsilon.loadModel</code> path.</td>
+</tr>
+<tr class="even">
+<td><code>examples/au-core-patient-generation/build.xml</code></td>
+<td>Flexmi, <code>FHIR</code></td>
+<td>antRunner</td>
+<td>Passes <code>targetDirectory</code> to the <code>FHIR</code> model; no driver reads that key, so it has no effect. Its <code>.emg</code> rules use ETL syntax that <code>epsilon.emg</code> rejects, and the README of <code>servicerequest-protocol-testing</code> reports this as unrun, so treat this example as unverified.</td>
+</tr>
+<tr class="odd">
+<td><code>examples/servicerequest-protocol-testing/build.xml</code></td>
+<td>Flexmi, <code>FHIR</code></td>
+<td>antRunner</td>
+<td>Verified end to end once against a real runtime (its README, with commit <code>cbdf813</code>); uses ETL, not EMG. Its README describes two connector defects it works around; those descriptions may be older than this branch.</td>
+</tr>
+</tbody>
+</table>
+<p>None of these examples is run by <code>.gitlab-ci.yml</code>. The tests in <code>tests/org.eclipse.epsilon.emc.fhir.osgi</code> are the CI-checked version of the same patterns.</p>
+<h2 id="running-in-ci">Running in CI</h2>
+<p>What exists in the repository:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>ci/fhir-packages.txt</code></td>
+<td>List of <code>id#version</code> FHIR packages the tests read (AU Core 2.0.0, R4 core 4.0.1, R5 core 5.0.0, and others).</td>
+</tr>
+<tr class="even">
+<td><code>ci/populate-fhir-package-cache.sh [list]</code></td>
+<td>Downloads each listed package from <code>$FHIR_PACKAGE_REGISTRY</code> (default <code>https://packages.fhir.org</code>) into <code>$FHIR_PACKAGE_CACHE</code> (default <code>~/.fhir/packages</code>) in the layout <code>&lt;id&gt;#&lt;version&gt;/package/...</code>; packages already present are skipped.</td>
+</tr>
+<tr class="odd">
+<td><code>.gitlab-ci.yml</code> job <code>unit-test</code></td>
+<td>Runs the script, then <code>mvn -B test</code> on the logical, conformance and <code>dt</code> bundles; fails if no <code>TEST-*.xml</code> is produced.</td>
+</tr>
+<tr class="even">
+<td>Job <code>osgi-test</code></td>
+<td>Runs the script, then <code>mvn -B verify -pl bundles/org.eclipse.epsilon.emc.fhir.test,tests/org.eclipse.epsilon.emc.fhir.osgi -am</code>. This is where the Ant tasks run through the headless runner.</td>
+</tr>
+<tr class="odd">
+<td>Job <code>docs-help-uptodate</code></td>
+<td>Regenerates the Eclipse help with <code>docs/tools/build-eclipse-help.py</code>, runs <code>check-eclipse-help.py</code>, and fails if <code>bundles/org.eclipse.epsilon.emc.fhir.doc</code> differs from what is committed. Not a test of the drivers.</td>
+</tr>
+<tr class="even">
+<td>Job <code>deploy-p2</code></td>
+<td>Publishes the P2 site as a generic package <code>fhir-emc-p2</code> (a version, and <code>latest</code>) on <code>main</code> and tags. <code>examples/logical-model-from-csv/setup-epsilon.sh</code> installs the feature from it.</td>
+</tr>
+</tbody>
+</table>
+<p><code>FHIR_PACKAGE_CACHE</code> and <code>FHIR_PACKAGE_REGISTRY</code> belong to the download script only. The Java code builds HAPI's <code>FilesystemPackageCacheManager</code> with its default location (<code>ConformanceLoader.cacheManager</code>), and its own error message names <code>~/.fhir/packages</code>. If you change <code>FHIR_PACKAGE_CACHE</code> for the script, the driver will not find the packages; whether HAPI honours the same variable is not verified here.</p>
+<p>A pipeline for your own Epsilon project is the <code>setup-epsilon.sh</code> pattern: install an Eclipse SDK, install Epsilon and <code>org.eclipse.epsilon.emc.fhir.feature.feature.group</code> with the p2 director, populate the package cache, run the antRunner command shown at the top. <code>setup-epsilon.sh</code> and <code>run.sh</code> are written for the CSV example and pin an Eclipse SDK URL (4.38) and the Epsilon <code>core.dt</code> and <code>emf</code> features; adapt the list of installable units to the tasks you use. Caching <code>.epsilon-runtime/</code> in CI, keyed on the script's hash, is the script's own recommendation.</p>
+<h2 id="fshexportcli"><code>FshExportCli</code></h2>
+<p><code>org.eclipse.epsilon.emc.fhir.logical.FshExportCli</code> writes FSH (FHIR Shorthand) for the logical models in a directory, from a plain JVM with no OSGi. It exists for pipelines that wanted FSH without EOL: the operation <code>storeFsh</code> was reachable from scripts only through the operation-contributor extension point, which the headless Ant tasks of that time did not read (class Javadoc). It remains useful as an OSGi-free entry point.</p>
+<pre><code>FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th>Argument</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>logicalModelDirectory</code></td>
+<td>Directory of logical-model <code>.json</code> files.</td>
+</tr>
+<tr class="even">
+<td><code>fshOutputDirectory</code></td>
+<td>Where <code>.fsh</code> files are written.</td>
+</tr>
+<tr class="odd">
+<td><code>fhirVersion</code></td>
+<td>Optional; default <code>R4</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>It loads a <code>FhirLogicalModelDriver</code> with <code>readOnLoad=true</code>, calls <code>storeFsh(fshOutputDirectory)</code> and disposes the driver. With fewer than two arguments it prints <code>Usage: FshExportCli &lt;logicalModelDirectory&gt; &lt;fshOutputDirectory&gt; [fhirVersion]</code> to standard error and exits with status 1. If <code>storeFsh</code> returns false (a write failed) it prints <code>storeFsh reported failure (see the log above; is a model loaded from &lt;dir&gt;?)</code> and exits with status 1.</p>
+<p><code>FshExportCliTest</code> runs <code>main</code> on <code>resources/logical-models</code> and checks that <code>BloodPressure.fsh</code> exists and contains <code>Logical: BloodPressure</code>. The classpath that the JVM needs (the logical and conformance bundles, the core bundle, Epsilon EOL, HAPI) is not scripted anywhere in the repository; no build file here invokes the class. The Javadoc suggests a forked Ant <code>&lt;java&gt;</code> task with a plain classpath.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Symptom (message)</th>
+<th>Cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Could not instantiate a model of type &lt;type&gt;. This is either due to a typo or because you're running ANT outside Eclipse.</code> (Epsilon)</td>
+<td>The <code>DefaultHost</code> path: not running in an Eclipse runtime.</td>
+<td>Run through <code>org.eclipse.ant.core.antRunner</code>.</td>
+</tr>
+<tr class="even">
+<td><code>NullPointerException</code> from <code>epsilon.loadModel</code>; with <code>&lt;type&gt;</code> <code>FHIR</code>, <code>FHIRConformance</code> or <code>FHIRLogicalModel</code></td>
+<td><code>ModelTypeExtension.forType</code> found no declaration: the <code>dt</code> bundle is not installed or not resolved, or the type name is misspelled.</td>
+<td>Install <code>org.eclipse.epsilon.emc.fhir.feature</code>; check the bundle state in the runtime.</td>
+</tr>
+<tr class="odd">
+<td>Task <code>epsilon.loadModel</code> is unknown to Ant</td>
+<td>Plain <code>ant</code>, not the antRunner.</td>
+<td>Use the antRunner command.</td>
+</tr>
+<tr class="even">
+<td><code>Method 'expand' not found for: ValueSet[...]</code> (same for <code>snapshot</code>, <code>validate</code>, ...)</td>
+<td>Epsilon older than <code>2.9.0.202610022019</code> does not discover operation contributors in Ant tasks.</td>
+<td>Start the script with <code>new Native("org.eclipse.epsilon.emc.fhir.FhirOperationContributors").install();</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>The resource does not belong to a FHIRConformance model</code></td>
+<td>The resource is not owned by a model in the module and not exactly one <code>FHIRConformance</code> model is available; usually the task lacks <code>&lt;model ref="..."/&gt;</code> for the conformance model, or two conformance models are in scope.</td>
+<td>Add the <code>&lt;model ref&gt;</code>; with several models, call the operation on resources that belong to one.</td>
+</tr>
+<tr class="even">
+<td><code>The element '&lt;id&gt;' does not belong to a StructureDefinition of a FHIRConformance model</code></td>
+<td>An authoring operation was given an element no loaded model owns.</td>
+<td>Obtain the element from a loaded StructureDefinition.</td>
+</tr>
+<tr class="odd">
+<td><code>No FHIRConformance model of the resource's FHIR version is available</code></td>
+<td><code>validate()</code> or <code>evaluate()</code> on a resource while no conformance model of that FHIR version is in the module.</td>
+<td>Add <code>&lt;model ref&gt;</code> for a model with the matching <code>fhirVersion</code>.</td>
+</tr>
+<tr class="even">
+<td><code>HAPI-2200: No Cache Service Providers found</code></td>
+<td>HAPI's <code>ServiceLoader</code> ran on Ant's class loader. The conformance operations avoid this by setting the HAPI bundle's loader (<code>BundleClassLoaderScope</code>); it can still occur in HAPI code that your script calls through <code>Native</code>.</td>
+<td>Use the contributed operations; do not call HAPI's validator directly from a script.</td>
+</tr>
+<tr class="odd">
+<td><code>Model '&lt;name&gt;' not found</code> (Epsilon)</td>
+<td><code>&lt;model ref&gt;</code> names a model that no <code>epsilon.loadModel</code> created, or the load failed earlier.</td>
+<td>Check the <code>name</code> attribute and the order of tasks.</td>
+</tr>
+<tr class="even">
+<td><code>Cannot find meta-class '&lt;Type&gt;' in model '&lt;name&gt;'</code> (Epsilon)</td>
+<td>A script names a FHIR type the model's type resolver does not know, or the model is empty.</td>
+<td>Check the spelling and the FHIR version, and that the source loaded.</td>
+</tr>
+<tr class="odd">
+<td><code>Unsupported fhirVersion '&lt;v&gt;': expected R4 or R5</code></td>
+<td><code>FHIRConformance</code> was given another version.</td>
+<td>Use <code>R4</code> or <code>R5</code>.</td>
+</tr>
+<tr class="even">
+<td><code>Conformance directory does not exist or is not a directory: &lt;path&gt;</code></td>
+<td>Bad <code>conformanceDirectory</code>.</td>
+<td>Fix the path; relative paths are resolved by Epsilon's resolver.</td>
+</tr>
+<tr class="odd">
+<td><code>FHIR package &lt;id&gt;#&lt;version&gt; not found in the FHIR package cache</code> / <code>Cannot load FHIR package ... (not in the FHIR package cache and not retrievable): ...</code></td>
+<td>The package is not cached and could not be fetched.</td>
+<td>Run <code>ci/populate-fhir-package-cache.sh</code>, or allow network access.</td>
+</tr>
+<tr class="even">
+<td><code>useBaseSpec=true needs the FHIR core package &lt;id&gt;#&lt;version&gt; in the FHIR package cache (~/.fhir/packages), which does not contain it: add it to the cache or set useBaseSpec=false</code></td>
+<td>The R4 or R5 core package is not cached.</td>
+<td>Cache <code>hl7.fhir.r4.core#4.0.1</code> / <code>hl7.fhir.r5.core#5.0.0</code>, or set <code>useBaseSpec=false</code>.</td>
+</tr>
+<tr class="odd">
+<td>A <code>FHIR</code> model loads with zero resources</td>
+<td>No <code>directory</code> (or <code>serverUrl</code>) given, or the directory holds no readable files; the driver does not warn.</td>
+<td>Check the parameters. For <code>ant/build.xml</code>, check <code>resources.dir</code> (it defaults to the test resources of the repository).</td>
+</tr>
+<tr class="even">
+<td>A parameter seems to be ignored</td>
+<td>Keys not read by the driver are dropped silently (for example <code>targetDirectory</code>).</td>
+<td>Compare against the tables above.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../philosophy/concepts.html">Concepts</a> and <a href="../philosophy/three-drivers.html">Three drivers</a>: what the model types are for.</li>
+<li><a href="../views/process-view.html">Process view</a>: loading, lazy engine, validation at run time.</li>
+<li><a href="../views/development-view.html">Development view</a>: the OSGi tests, CI jobs and bundle layout.</li>
+<li><a href="../views/logical-view.html">Logical view</a>: the classes behind the model types.</li>
+<li><a href="../images/diagrams/deployment-modes.svg">Deployment modes diagram</a>.</li>
+<li>Repository: <code>README.md</code> (configuration tables), <code>openspec/changes/conformance-on-hapi/tasks.md</code> (task 6.3 notes on contributor discovery), <code>openspec/changes/fhir-emc-config-dialogs/</code> (why the type registrations moved to the <code>dt</code> bundle).</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>The two <code>*LoadTask</code> classes that nothing calls (<code>FhirModelLoadTask</code>, <code>FhirLogicalModelLoadTask</code>) could be deleted; that is left to the maintainers.</li>
+<li>The unknown-type failure is a bare <code>NullPointerException</code> inside Epsilon's <code>EclipseHost</code>; improving that message is an Epsilon change, not tracked here.</li>
+<li>Whether HAPI's package cache honours <code>FHIR_PACKAGE_CACHE</code> is not verified; the Java code relies on HAPI's default.</li>
+<li>The shim cannot be shown working against an Epsilon older than <code>2.9.0.202610022019</code> because no such build is available any more; the supported Epsilon range is not stated anywhere in the repository.</li>
+<li>No script or build file runs <code>FshExportCli</code>; a complete classpath recipe and a CI check are missing.</li>
+<li>Nothing in CI runs the example projects; the <code>au-core-patient-generation</code> example is therefore unchecked against this branch as a whole (see its README for what was run). <code>ant/build.xml</code> was run once with the antRunner on a plug-in runtime that had this branch's core bundle, not by CI.</li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/ant-and-headless.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

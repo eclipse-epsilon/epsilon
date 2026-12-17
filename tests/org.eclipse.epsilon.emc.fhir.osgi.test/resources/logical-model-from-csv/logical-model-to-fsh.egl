@@ -1,0 +1,51 @@
+[%
+// EGL template: Generate FHIR Shorthand (FSH) from Logical Models.
+// Demonstrates serialization from the HAPI-backed logical model to FSH text.
+%]
+// Generated FHIR Shorthand from data dictionary transformation
+// Source: WHO DAK-style data dictionary (CSV)
+// Generated: [%=new Native("java.util.Date").toString()%]
+
+[% for (lm in LogicalModel.allInstances().sortBy(m|m.getName())) { %]
+Logical: [%=lm.getName()%]
+Id: [%=lm.getName().toLowerCamelCase()%]
+Title: "[%=lm.getTitle()%]"
+Description: "[%=lm.getDescription()%]"
+[% var base = LogicalModel.allInstances().selectOne(b | b.getUrl() = lm.getBaseDefinition()); %]
+[% if (base <> null) { %]
+Parent: [%=base.getName()%]
+[% } %]
+
+[% var root = lm.rootElements.first(); %]
+[% for (elem in root.children) { %]
+* [%=elem.name%] [%=elem.getMin()%]..[%=elem.getMax()%] [%=elem.getType().first().getCode()%] "[%=elem.hasShort() ? elem.getShort() : elem.name%]"[% if (elem.hasDefinition()) { %] "[%=elem.getDefinition()%]"[% } %]
+[% if (elem.hasBinding()) { %]
+* [%=elem.name%] from [%=elem.getBinding().getValueSet()%] ([%=elem.getBinding().getStrength().toCode()%])
+[% } %]
+[% } %]
+
+[% // Generate mapping block if mappings exist %]
+[% if (lm.getMapping().size() > 0) { %]
+[% for (decl in lm.getMapping()) { %]
+Mapping: [%=lm.getName()%]To[%=decl.getIdentity().firstToUpperCase()%]
+Source: [%=lm.getName()%]
+Target: "[%=decl.getUri()%]"
+Id: [%=decl.getIdentity()%]-mapping
+Title: "[%=decl.getName()%]"
+
+[% for (elem in root.children) { %]
+[% var mapping = elem.getMapping().selectOne(m | m.getIdentity() = decl.getIdentity()); %]
+[% if (mapping <> null) { %]
+* [%=elem.name%] -> "[%=mapping.getMap()%]"
+[% } %]
+[% } %]
+
+[% } %]
+[% } %]
+[% } %]
+
+[%
+operation String toLowerCamelCase() : String {
+    return self.substring(0, 1).toLowerCase() + self.substring(1);
+}
+%]

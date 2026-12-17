@@ -1,0 +1,18 @@
+@startuml
+!pragma layout smetana
+
+interface FhirResourceSource {
+  +loadResources()
+  +storeResources(resources)
+}
+
+class FhirFileSource
+class FhirServerSource
+
+FhirResourceSource <|.. FhirFileSource
+FhirResourceSource <|.. FhirServerSource
+
+note right of FhirFileSource : JSON/XML files\nfrom directory
+note right of FhirServerSource : FHIR REST API\nvia IGenericClient
+
+@enduml

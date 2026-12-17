@@ -1,0 +1,92 @@
+{
+  "resourceType": "StructureDefinition",
+  "url": "http://example.org/StructureDefinition/BloodPressure",
+  "name": "BloodPressure",
+  "title": "Blood Pressure Logical Model",
+  "status": "active",
+  "kind": "logical",
+  "abstract": false,
+  "type": "http://example.org/StructureDefinition/BloodPressure",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Base",
+  "derivation": "specialization",
+  "description": "A logical model for blood pressure measurement",
+  "mapping": [
+    {
+      "identity": "fhir",
+      "uri": "http://hl7.org/fhir",
+      "name": "FHIR Resource Mapping"
+    }
+  ],
+  "snapshot": {
+    "element": [
+      {
+        "id": "BloodPressure",
+        "path": "BloodPressure",
+        "short": "Blood Pressure",
+        "definition": "A blood pressure measurement",
+        "min": 0,
+        "max": "*"
+      },
+      {
+        "id": "BloodPressure.systolic",
+        "path": "BloodPressure.systolic",
+        "short": "Systolic",
+        "definition": "Systolic blood pressure in mmHg",
+        "min": 1,
+        "max": "1",
+        "type": [{"code": "Quantity"}],
+        "mapping": [{"identity": "fhir", "map": "Observation.component.valueQuantity"}]
+      },
+      {
+        "id": "BloodPressure.diastolic",
+        "path": "BloodPressure.diastolic",
+        "short": "Diastolic",
+        "definition": "Diastolic blood pressure in mmHg",
+        "min": 1,
+        "max": "1",
+        "type": [{"code": "Quantity"}],
+        "mapping": [{"identity": "fhir", "map": "Observation.component.valueQuantity"}]
+      },
+      {
+        "id": "BloodPressure.position",
+        "path": "BloodPressure.position",
+        "short": "Position",
+        "definition": "Patient position during measurement",
+        "min": 0,
+        "max": "1",
+        "type": [{"code": "CodeableConcept"}],
+        "binding": {
+          "strength": "required",
+          "valueSet": "http://example.org/ValueSet/body-position"
+        }
+      },
+      {
+        "id": "BloodPressure.device",
+        "path": "BloodPressure.device",
+        "short": "Device",
+        "definition": "Device used for measurement",
+        "min": 0,
+        "max": "1",
+        "type": [{"code": "BackboneElement"}]
+      },
+      {
+        "id": "BloodPressure.device.type",
+        "path": "BloodPressure.device.type",
+        "short": "Device type",
+        "definition": "Type of measurement device",
+        "min": 1,
+        "max": "1",
+        "type": [{"code": "string"}]
+      },
+      {
+        "id": "BloodPressure.device.serial",
+        "path": "BloodPressure.device.serial",
+        "short": "Serial number",
+        "definition": "Device serial number",
+        "min": 0,
+        "max": "1",
+        "type": [{"code": "string"}]
+      }
+    ]
+  }
+}

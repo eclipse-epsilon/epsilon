@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+   <extension point="org.eclipse.epsilon.eol.modelTypes">
+      <modelType name="FHIRConformance" class="org.eclipse.epsilon.emc.fhir.conformance.FhirConformanceModel"/>
+   </extension>
+   <!-- Computed element.getChildren()/getParent() and canonical.resolve(). The extension point is
+        the one Epsilon's interactive launch path reads; the headless Ant tasks do not read it, see
+        org.eclipse.epsilon.emc.fhir.FhirOperationContributors. -->
+   <extension point="org.eclipse.epsilon.common.dt.operationContributor">
+      <operationContributor class="org.eclipse.epsilon.emc.fhir.conformance.ConformanceOperationContributor"/>
+      <!-- sd.snapshot(), vs.expand(), vs.contains(system, code). -->
+      <operationContributor class="org.eclipse.epsilon.emc.fhir.conformance.ConformanceEngineContributor"/>
+      <operationContributor class="org.eclipse.epsilon.emc.fhir.conformance.ConformanceAuthoring"/>
+      <!-- resource.validate(), resource.validate(profileUrl), x.evaluate(fhirpath). Same Ant limitation. -->
+      <operationContributor class="org.eclipse.epsilon.emc.fhir.conformance.ConformanceValidationContributor"/>
+   </extension>
+   <!-- The org.eclipse.epsilon.common.dt.modelType registration (launch-configuration picker and the
+        epsilon.loadModel type= lookup) is in org.eclipse.epsilon.emc.fhir.dt, next to its dialog. -->
+</plugin>

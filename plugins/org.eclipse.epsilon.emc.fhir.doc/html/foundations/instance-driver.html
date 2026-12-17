@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>The FHIR instance driver - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="the-fhir-instance-driver">The FHIR instance driver</h1>
+<p>The <code>FHIR</code> model type (class <code>org.eclipse.epsilon.emc.fhir.FhirModel</code>, bundle <code>org.eclipse.epsilon.emc.fhir</code>) gives Epsilon scripts the HAPI FHIR objects of FHIR instances: <code>Patient</code>, <code>Observation</code> and every other resource type of R4 or R5. A model is a flat list of top-level resources, loaded from a directory of files or from a FHIR server, with type names taken from HAPI's <code>FhirContext</code>. Properties are read with HAPI's <code>FhirTerser</code> and then by reflection, and written by reflection. This page is the reference for what the driver does; the reasons are in <a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a> and <a href="../philosophy/design-principles.html">Design principles</a>, and the bundle layout is in the <a href="../views/development-view.html">development view</a>.</p>
+<p><strong>How this page was checked.</strong> Every statement comes from the code of the <code>org.eclipse.epsilon.emc.fhir</code> bundle, from the tests named in it, or from a run. Statements marked <em>(run)</em> were checked on 2026-10-16 by compiling the bundle's classes against Epsilon 2.9.0.202608041558 and executing EOL snippets with <code>EolModule</code> in a scratch harness outside the repository. A run is not a test in the repository. A server was not available for the run, so the server behaviour is from the code and from the tests that need a server.</p>
+<h2 id="contents">Contents</h2>
+<ul>
+<li><a href="#configuration">Configuration</a></li>
+<li><a href="#model-elements-and-type-names">Model elements and type names</a></li>
+<li><a href="#type-resolution">Type resolution</a></li>
+<li><a href="#property-access">Property access</a></li>
+<li><a href="#creating-modifying-and-deleting">Creating, modifying and deleting</a></li>
+<li><a href="#sources-files-and-servers">Sources: files and servers</a></li>
+<li><a href="#store-behaviour">Store behaviour</a></li>
+<li><a href="#r4-and-r5">R4 and R5</a></li>
+<li><a href="#tests-that-cover-this-page">Tests that cover this page</a></li>
+</ul>
+<h2 id="configuration">Configuration</h2>
+<p>The model reads five properties of its own (constants in <code>FhirModel</code>). The full tables, including the properties Epsilon adds to every model, are in the <a href="../foundations/configuration-reference.html">configuration reference</a>; this table says what the code does with each.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Property</th>
+<th>Default</th>
+<th>What the code does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>fhirVersion</code></td>
+<td><code>R4</code></td>
+<td><code>R5</code> (any letter case) creates an R5 <code>FhirContext</code>. Every other value, including a typo or <code>R4B</code>, silently gives R4 <em>(run: <code>R4B</code> gives R4)</em>.</td>
+</tr>
+<tr class="even">
+<td><code>sourceType</code></td>
+<td><code>file</code></td>
+<td>Exactly <code>server</code> (case-sensitive) together with a non-null <code>serverUrl</code> selects the server source. Every other value falls through to the directory.</td>
+</tr>
+<tr class="odd">
+<td><code>directory</code></td>
+<td>none</td>
+<td>(An empty or blank value counts as absent, for <code>directory</code>, <code>serverUrl</code> and <code>resourceTypes</code>: an unset key reads as <code>""</code> in <code>StringProperties</code>. <code>FhirModelPropertiesTest</code>.) Directory of <code>.json</code> and <code>.xml</code> files. Used when the server source is not selected. Taken literally: it is not passed through Epsilon's relative path resolver, so a relative path is relative to the working directory of the JVM.</td>
+</tr>
+<tr class="even">
+<td><code>serverUrl</code></td>
+<td>none</td>
+<td>Base URL of the FHIR server.</td>
+</tr>
+<tr class="odd">
+<td><code>resourceTypes</code></td>
+<td>none</td>
+<td>Comma-separated resource type names, split at commas without trimming. Used only by the server source.</td>
+</tr>
+</tbody>
+</table>
+<p>Epsilon's own properties <code>name</code>, <code>aliases</code>, <code>readOnLoad</code> and <code>storeOnDisposal</code> are read by <code>Model.load(...)</code>. <code>FhirModel.load()</code> never consults <code>readOnLoad</code>: it always reads the source.</p>
+<p><code>load()</code> creates the <code>FhirContext</code> and the three helper objects, then selects a source, in this order:</p>
+<ol type="1">
+<li><code>sourceType=server</code> and <code>serverUrl</code> set: a <code>FhirServerSource</code>.</li>
+<li>Otherwise <code>directory</code> set: a <code>FhirFileSource</code>.</li>
+<li>Otherwise nothing: the method returns, the model is empty, and <code>store()</code> returns <code>false</code> <em>(run)</em>.</li>
+</ol>
+<p>Any exception from the source is wrapped in an <code>EolModelLoadingException</code>. The Java helper <code>FhirModelLoadTask.createModel(name, properties)</code> (not called by the Ant task; see <a href="../foundations/ant-and-headless.html">Ant and headless</a>) creates the model, sets its name and calls <code>load(properties, (String) null)</code>. Calling <code>load()</code> a second time appends to the list; it does not clear it.</p>
+<p>Ant (from <code>README.md</code>; <code>ant/build.xml</code> sets <code>directory</code> from a <code>resources.dir</code> property instead):</p>
+<pre class="xml"><code>&lt;epsilon.loadModel name=&quot;FHIR&quot; type=&quot;FHIR&quot;&gt;
+    &lt;parameter name=&quot;fhirVersion&quot; value=&quot;R4&quot;/&gt;
+    &lt;parameter name=&quot;sourceType&quot; value=&quot;file&quot;/&gt;
+    &lt;parameter name=&quot;directory&quot; value=&quot;${basedir}/resources&quot;/&gt;
+&lt;/epsilon.loadModel&gt;</code></pre>
+<p>Java (from <code>README.md</code>, and as used in <code>FhirServerIntegrationTest.createServerModel</code>):</p>
+<pre class="java"><code>FhirModel model = new FhirModel();
+model.setName(&quot;FHIR&quot;);
+model.setFhirVersion(&quot;R4&quot;);
+model.setSourceType(&quot;server&quot;);
+model.setServerUrl(&quot;http://localhost:8080/fhir&quot;);
+model.setResourceTypes(&quot;Patient,Observation&quot;);
+model.load();</code></pre>
+<p>An empty target model for a transformation is a model with only <code>fhirVersion</code>, as in <code>examples/servicerequest-protocol-testing/build.xml</code> (<code>&lt;epsilon.loadModel name="FHIR" type="FHIR"&gt;</code> with <code>fhirVersion=R4</code> and no source).</p>
+<h2 id="model-elements-and-type-names">Model elements and type names</h2>
+<p>The elements of the model are the objects HAPI creates; there is no wrapper. Which of them the model knows about depends on the operation:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Kind of object</th>
+<th>Example</th>
+<th>In <code>allContents()</code></th>
+<th>Counted by <code>owns()</code></th>
+<th>Found by <code>getAllOfType</code> / <code>getAllOfKind</code></th>
+<th>Creatable with <code>createInstance</code></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Top-level resource</td>
+<td><code>Patient</code></td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes, and it is added to the model</td>
+</tr>
+<tr class="even">
+<td>Datatype</td>
+<td><code>Address</code>, <code>HumanName</code>, <code>Coding</code></td>
+<td>no</td>
+<td>no</td>
+<td>the name is known (<code>hasType</code> is <code>true</code>), so no exception; the result is always empty, because only resources are in the model</td>
+<td>yes, and from EOL <code>new FHIR!HumanName</code>; not added to the model (see <a href="#creating-modifying-and-deleting">below</a>)</td>
+</tr>
+<tr class="odd">
+<td>BackboneElement</td>
+<td><code>Patient.PatientCommunicationComponent</code>, short form <code>Patient.Communication</code></td>
+<td>no</td>
+<td>no</td>
+<td>as for a datatype</td>
+<td>yes, from EOL as <code>new FHIR!`Patient.Communication` </code> (backticks, see below); not added to the model</td>
+</tr>
+</tbody>
+</table>
+<p><code>allContents()</code> is an unmodifiable view of the top-level resources. A datatype or backbone element becomes part of the model only by being assigned into a resource; <code>owns()</code> stays <code>false</code> for it, because it tests membership of the top-level list (test <code>testCreateInstanceBackboneElement</code>, <code>testOwns</code>).</p>
+<p>Type names are the HAPI resource names (<code>Patient</code>), plus the two abstract names <code>Resource</code> and <code>DomainResource</code>. The model's own name (<code>FHIR</code> by convention) is the prefix in <code>FHIR!Patient</code>; an unqualified <code>Patient</code> is resolved by Epsilon against the loaded models.</p>
+<p>In Epsilon, <code>Type.allInstances()</code> and <code>Type.all</code> call <code>getAllOfKind</code> (subtypes included) <em>(run: <code>Resource.allInstances()</code> and <code>DomainResource.allInstances()</code> returned 4 for the four test resources, <code>Patient.allInstances()</code> returned 3)</em>. <code>Type.allOfType</code> is not an EOL method on a type <em>(run: <code>Method 'allOfType' not found for: Patient</code>)</em>; the exact-type query <code>getAllOfType</code> is reached through the Java API or through the model object.</p>
+<h2 id="type-resolution">Type resolution</h2>
+<p><code>FhirTypeResolver</code> maps type names to HAPI classes and answers the type questions. <code>FhirModel</code> holds one, created in <code>load()</code> from the same <code>FhirContext</code>, and the conformance driver reuses the class (see <a href="../views/logical-view.html">conformance model</a>). The diagram <code>type-resolution.svg</code> shipped in the help bundle (<code>bundles/org.eclipse.epsilon.emc.fhir.doc/html/images/</code>) shows the same classes.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>hasType(type)</code></td>
+<td><code>true</code> for <code>Resource</code> and <code>DomainResource</code>; for a name <code>FhirContext.getResourceDefinition(type)</code> accepts or that was registered with <code>registerProfileType</code>; and for every name <code>resolveElementClass</code> resolves, that is datatypes and nested backbone elements (see below). So <code>hasType</code>, <code>createInstance</code> and <code>isInstantiable</code> agree.</td>
+</tr>
+<tr class="even">
+<td><code>getTypeNameOf(instance)</code></td>
+<td>For a resource: the name of a registered profile type of which the object is an instance (checked first, in the iteration order of a <code>HashMap</code>), else <code>FhirContext.getResourceType(resource)</code>. For a backbone element: <code>Owner.SimpleClassName</code> (e.g. <code>Patient.PatientCommunicationComponent</code>), a name <code>hasType</code> accepts. For anything else (datatypes): <code>instance.getClass().getSimpleName()</code> (<code>HumanName</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>isTypeOf(instance, type)</code></td>
+<td>For a resource: exact equality of <code>type</code> with <code>getTypeNameOf</code>. For a datatype or backbone element: the instance's class is exactly the class <code>resolveElementClass(type)</code> gives. <code>false</code> for a type that does not resolve and for objects that are not HAPI elements.</td>
+</tr>
+<tr class="even">
+<td><code>isKindOf(instance, type)</code></td>
+<td>For a resource: <code>isInstance</code> against the resolved class; if no class resolves, the base names <code>Resource</code> and <code>DomainResource</code> are tested against the interfaces <code>IBaseResource</code> and <code>IDomainResource</code>; otherwise <code>isTypeOf</code>. For a datatype or backbone element: <code>isInstance</code> against the class <code>resolveElementClass(type)</code> gives .</td>
+</tr>
+<tr class="odd">
+<td><code>resolveClass(type)</code></td>
+<td>The registered profile class, else the HAPI implementing class of the resource definition, else <code>null</code>.</td>
+</tr>
+<tr class="even">
+<td><code>resolveElementClass(type)</code></td>
+<td><code>resolveClass</code>, else a standalone datatype through <code>FhirContext.getElementDefinition(type)</code>, else a nested class written as <code>OwnerType.NestedName</code> with exactly one dot, else <code>null</code>. <code>NestedName</code> is the HAPI simple class name (<code>PatientCommunicationComponent</code>) or a short form: the name without <code>Component</code> and without the owner prefix, first letter in either case (<code>Communication</code>, <code>communication</code>, <code>CommunicationComponent</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>registerProfileType(name, class)</code></td>
+<td>Registers a Java class under a name, clears the name cache, and, if the class has a <code>@ResourceDef</code> annotation with a non-empty <code>profile</code>, calls <code>FhirContext.setDefaultTypeForProfile</code>.</td>
+</tr>
+<tr class="even">
+<td><code>getTypeNames()</code></td>
+<td>The names of all resources with an explicit id, the registered profile names, <code>Resource</code> and <code>DomainResource</code>. Cached.</td>
+</tr>
+<tr class="odd">
+<td><code>getPropertyNames(type)</code></td>
+<td>The <code>@Child</code> names of the fields of the resolved resource class and its superclasses. Empty for an unresolved type.</td>
+</tr>
+</tbody>
+</table>
+<p>A nested name is <code>Owner.Name</code>. <code>Name</code> is the Java simple name of the class HAPI generates (<code>TestScript.SetupActionAssertComponent</code>, <code>testResolveElementClassForNestedBackboneElement</code>) or the short form that is nearer the FHIR element name: HAPI names the nested classes of <code>org.hl7.fhir.r4.model.Patient</code> <code>ContactComponent</code>, <code>PatientCommunicationComponent</code> and <code>PatientLinkComponent</code>, and <code>Patient.Communication</code>, <code>Patient.communication</code>, <code>Patient.Contact</code> and <code>Patient.PatientCommunicationComponent</code> all resolve (<code>testResolveElementClassForShortNestedName</code>, <code>FhirDatatypeTypesTest</code>, R4 and R5). HAPI generates every BackboneElement as one flat nested class of its resource, so only the two-part form exists. A name that is not a nested class gives <code>null</code> from <code>resolveElementClass</code> and <code>false</code> from <code>hasType</code> (<code>testResolveElementClassReturnsNullForUnknownType</code>).</p>
+<p>Profile types are a Java-only feature. <code>registerProfileType</code> is reachable through <code>model.getTypeResolver()</code>; there is no model property for it. The test <code>testRegisterProfileType</code> registers a subclass of <code>Patient</code> with <code>@ResourceDef(name = "Patient", profile = ...)</code>.</p>
+<p>Error behaviour of the model methods that take a type name:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Call</th>
+<th>Unknown type</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>getAllOfType</code>, <code>getAllOfKind</code></td>
+<td><code>EolModelElementTypeNotFoundException</code> when <code>hasType</code> is <code>false</code>. Datatype and backbone names are known, so they return an empty collection.</td>
+</tr>
+<tr class="even">
+<td><code>createInstance</code></td>
+<td><code>EolModelElementTypeNotFoundException</code> when <code>resolveElementClass</code> returns <code>null</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>isOfType</code>, <code>isOfKind</code></td>
+<td>No exception; the result is <code>false</code> for an unknown type name.</td>
+</tr>
+<tr class="even">
+<td>EOL <code>Address.allInstances()</code></td>
+<td>Resolves (<code>hasType</code> is <code>true</code>) and is empty. Before <code>hasType</code> covered datatypes Epsilon raised <code>Undefined variable, type or model: 'Address'</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="property-access">Property access</h2>
+<p>Reading a property goes through <code>FhirPropertyGetter</code>, writing through <code>FhirPropertySetter</code>. Both are plain objects created from the <code>FhirContext</code>; the conformance driver reuses them (the conformance bundle's own getter and setter are described in <a href="../foundations/conformance-operations.html">Conformance operations</a>).</p>
+<p><img src="../images/diagrams/instance-property-access.svg" alt="Flow of FhirPropertyGetter and FhirPropertySetter: the getter tries FhirTerser for resources, then a field with a matching @Child name, then getX() and getXElement(); the setter tries a coercing setX overload, then a code enum, then the @Child field, then any one-argument setX." /></p>
+<p><em>The getter is the only one of the two that uses <code>FhirTerser</code>. The setter is reflection only.</em></p>
+<h3 id="reading-fhirpropertygetterinvokeobject-property-context">Reading: <code>FhirPropertyGetter.invoke(object, property, context)</code></h3>
+<p>Steps, in order; the first that produces a result wins:</p>
+<ol type="1">
+<li>If <code>object</code> is not an <code>IBase</code>: <code>EolRuntimeException</code> with the text <code>Cannot get property of non-FHIR object: &lt;object&gt;</code>.</li>
+<li><strong>Repeating property.</strong> If the HAPI definition of the object's class has a child with this name and its maximum cardinality is not 1 (the Java accessor is a <code>List</code>), the object's own <code>get&lt;Property&gt;()</code> list is returned: the live list, empty when absent, one element for one value. The terser and reflection steps below are not reached for such a property. (The diagram above predates this step.)</li>
+<li>If <code>object</code> is an <code>IBaseResource</code>: <code>FhirTerser.getValues(resource, property)</code>. A non-empty result with one value returns that value (the HAPI element, not a list); with several values it returns the <code>List</code>. An empty or <code>null</code> result, or any exception, falls through to step 4. Since step 2, only single-valued properties and terser paths such as <code>name.family</code> reach here. The property is therefore a terser path, not only a field name.</li>
+<li>Reflection on the object's class and its superclasses: the first field whose <code>@Child(name = ...)</code> equals the property. The field value is returned, <strong>including <code>null</code></strong>. No other getter is tried once a field matched.</li>
+<li>If no field matched: the method <code>get&lt;Property&gt;()</code> with the first letter upper-cased, else <code>get&lt;Property&gt;Element()</code>.</li>
+<li>Any exception in steps 4 and 5 is wrapped: <code>EolRuntimeException</code> with the text <code>Cannot resolve property '&lt;property&gt;'</code> and the exception as its cause.</li>
+</ol>
+<p>Datatypes and backbone elements are not resources, so they skip step 3 and are read by steps 2 and 4 to 6 only. In EOL, only objects the model owns (top-level resources) go through this getter at all; for a nested element such as a <code>HumanName</code> EOL uses the plain Java getter (<code>n.family</code> is the <code>String</code>, <code>n.given</code> the HAPI list).</p>
+<p>Consequences, all <em>(run)</em> on the test resources:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Script</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>p.id</code></td>
+<td>An <code>IdType</code>, here <code>Patient/example-2</code> (the full id, not the id part). Comparing it with <code>==</code> to an EOL string is <code>false</code>; compare <code>p.getIdElement().getIdPart()</code>. The helper file <code>examples/servicerequest-protocol-testing/fhir-helpers.eol</code> records the same observation.</td>
+</tr>
+<tr class="even">
+<td><code>p.birthDate</code>, <code>p.gender</code></td>
+<td>A <code>DateType</code> and an <code>Enumeration</code> (<code>Enumeration[female]</code>): HAPI elements, not Java values.</td>
+</tr>
+<tr class="odd">
+<td><code>p.name</code> (any property whose HAPI accessor is a <code>List</code>)</td>
+<td>Always the live <code>List</code>, whatever the count: empty when absent, one element when there is one value. <code>p.name.first()</code>, <code>p.name.size() &gt; 0</code> and <code>p.name.add(n)</code> work for every count (<code>FhirMultiValuedPropertyTest</code>). The value is detected from the resource definition (maximum cardinality above 1), before the terser step.</td>
+</tr>
+<tr class="even">
+<td><code>n.gender</code>, <code>n.active</code> (single-valued) on a newly created <code>Patient</code></td>
+<td>Undefined (<code>null</code>): the terser finds nothing, and the reflection step returns the unset field. Test with <code>isDefined()</code>. On an undefined value <code>size()</code> returns 1 (run, Epsilon 2.9.0.202608041558), so use <code>isDefined()</code> rather than <code>size()</code> for single-valued properties.</td>
+</tr>
+<tr class="odd">
+<td><code>p.nosuch</code></td>
+<td><code>EolRuntimeException</code>, cause <code>NoSuchMethodException: ...Patient.getNosuchElement()</code>: the last method tried.</td>
+</tr>
+</tbody>
+</table>
+<p>The test <code>FhirPropertyTest</code> covers reading <code>name</code>, <code>birthDate</code> and <code>gender</code> of a loaded patient (<code>testGetName</code>, <code>testGetBirthDate</code>, <code>testGetGender</code>).</p>
+<h3 id="writing-fhirpropertysetterinvokeobject-property-value-context">Writing: <code>FhirPropertySetter.invoke(object, property, value, context)</code></h3>
+<ol type="1">
+<li>If <code>object</code> is not an <code>IBase</code>: <code>EolRuntimeException</code> with the text <code>Cannot set property of non-FHIR object: &lt;object&gt;</code>.</li>
+<li>Collect every public method named <code>set&lt;Property&gt;</code> with exactly one parameter.</li>
+<li><strong>Coercing overload.</strong> The first of them whose parameter type accepts the runtime type of the value (Java assignability, with primitives boxed; <code>null</code> fits any non-primitive) is called. This picks up HAPI's convenience overloads: <code>setId(String)</code> for an <code>IdType</code> field, <code>setCode(String)</code> for a <code>CodeType</code> field, <code>setActive(boolean)</code>, <code>setBirthDate(Date)</code>.</li>
+<li><strong>Code text for an enum.</strong> If the value is a <code>String</code> and one of the setters takes a Java enum, the enum's static <code>fromCode(String)</code> is called and the setter invoked with the constant. A code that HAPI does not know gives <code>IllegalArgumentException: '&lt;code&gt;' is not a valid &lt;EnumName&gt; code</code>.</li>
+<li><strong>Field.</strong> The first field with <code>@Child(name = &lt;property&gt;)</code> is made accessible and assigned directly. This is how an already-constructed element is assigned when HAPI has no overload for it.</li>
+<li><strong>Any one-argument setter</strong>, the first one found, invoked as a last resort.</li>
+<li>If nothing applied: <code>NoSuchFieldException</code> with the text <code>No settable property '&lt;property&gt;' on &lt;ClassSimpleName&gt;</code>.</li>
+<li>An exception from steps 3 to 7 is wrapped: <code>EolRuntimeException</code> with the text <code>Cannot set property '&lt;property&gt;'</code> and the exception as its cause.</li>
+</ol>
+<p>Checked by <code>FhirPropertyTest</code> and by runs:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Assignment</th>
+<th>Outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>resource.id = "example-123"</code></td>
+<td>Step 3 through <code>setId(String)</code>; <code>getIdElement().getIdPart()</code> is <code>example-123</code> (<code>testSetIdFromString</code>).</td>
+</tr>
+<tr class="even">
+<td><code>coding.code = "final"</code></td>
+<td>Step 3 through <code>setCode(String)</code>; the element is a <code>CodeType</code> (<code>testSetCodeFromString</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>patient.id = &lt;IdType&gt;</code></td>
+<td>Step 5; HAPI has no <code>setId(IdType)</code> (<code>testSetIdFromIdTypeInstance</code>).</td>
+</tr>
+<tr class="even">
+<td><code>patient.birthDate = &lt;DateType&gt;</code></td>
+<td>Step 5 (<code>testSetBirthDate</code>).</td>
+</tr>
+<tr class="odd">
+<td><code>n.active = true</code></td>
+<td>Step 3; reading it back gives <code>BooleanType[true]</code> <em>(run)</em>.</td>
+</tr>
+<tr class="even">
+<td><code>serviceRequest.status = "active"</code></td>
+<td>Step 4; reading back gives <code>Enumeration[active]</code> <em>(run)</em>.</td>
+</tr>
+<tr class="odd">
+<td><code>serviceRequest.status = "bogus"</code></td>
+<td><code>EolRuntimeException</code>; the causes include <code>'bogus' is not a valid ServiceRequestStatus code</code> <em>(run)</em>.</td>
+</tr>
+<tr class="even">
+<td><code>n.birthDate = "2000-01-01"</code> (a string)</td>
+<td>Fails: <code>setBirthDate</code> takes a <code>Date</code>, there is no enum, and step 5 tries to put a <code>String</code> into a <code>DateType</code> field: <code>IllegalArgumentException: Can not set org.hl7.fhir.r4.model.DateType field org.hl7.fhir.r4.model.Patient.birthDate to java.lang.String</code> <em>(run)</em>. Assign a <code>DateType</code>, or call a typed HAPI method such as <code>setBirthDateElement</code>.</td>
+</tr>
+<tr class="odd">
+<td><code>p.nosuch = 1</code></td>
+<td><code>EolRuntimeException</code>, cause <code>NoSuchFieldException: No settable property 'nosuch' on Patient</code> <em>(run)</em>.</td>
+</tr>
+</tbody>
+</table>
+<p>The setter does not append to repeating properties. Assigning a <code>List</code> to a list-typed property replaces the list; assigning a single element fails: <code>n.name = p.name</code> with one <code>HumanName</code> raises <code>EolRuntimeException</code> whose cause is <code>IllegalArgumentException: Can not set java.util.List field org.hl7.fhir.r4.model.Patient.name to org.hl7.fhir.r4.model.HumanName</code> <em>(run)</em>. To add an element call HAPI's <code>addName()</code> and the like. <code>FhirPropertySetter</code> does not use <code>FhirTerser</code>, so a path such as <code>name.family</code> is not writable.</p>
+<h2 id="creating-modifying-and-deleting">Creating, modifying and deleting</h2>
+<p>Resources are created and removed through the Epsilon model API.</p>
+<h3 id="createinstancetype"><code>createInstance(type)</code></h3>
+<p>Resolves <code>type</code> with <code>FhirTypeResolver.resolveElementClass</code>.</p>
+<ul>
+<li>A resource class: a new object is created with its public no-argument constructor, <strong>added to the model</strong> and returned.</li>
+<li>Any other class (a datatype or backbone element): created through HAPI's runtime definition (<code>BaseRuntimeElementDefinition.newInstance()</code>), because some of these classes need constructor arguments. It is returned but <strong>not</strong> added to the model.</li>
+<li><code>EolModelElementTypeNotFoundException</code> if the type does not resolve.</li>
+<li><code>EolNotInstantiableModelElementTypeException</code> if construction throws (any exception inside the <code>try</code>).</li>
+</ul>
+<p><code>isInstantiable(type)</code> is <code>false</code> for an unresolved type, <code>true</code> for every non-resource, and for a resource is <code>true</code> if it has a no-argument constructor.</p>
+<p>Tests: <code>testCreateInstance</code> (a <code>Patient</code> is created and the model grows from 4 to 5), <code>testCreateInstanceBackboneElement</code> (a <code>TestScript.SetupActionAssertComponent</code> is created and the model stays at 4).</p>
+<p><strong>The EOL <code>new</code> operator and datatypes.</strong> Epsilon resolves the type of <code>new FHIR!X</code> through <code>hasType</code> before it calls <code>createInstance</code>; both now accept datatypes and backbone elements, so a script can write:</p>
+<pre><code>var n = new FHIR!HumanName;                       // datatype
+var c = new FHIR!`Patient.Communication`;         // backbone element
+var p = new FHIR!Patient;                         // resource: added to the model
+p.name.add(n);                                    // p.name is always a list</code></pre>
+<p>A nested name contains a dot, which EOL's grammar reads as a property access after the type name (<code>new FHIR!Patient.Communication</code> is <code>(new FHIR!Patient).Communication</code>), so the nested name is written in <strong>backticks</strong>: <code>new FHIR!`Patient.Communication` </code> or <code>new FHIR!`Patient.PatientCommunicationComponent` </code> <em>(run, <code>FhirDatatypeTypesTest#newDatatypeFromEol</code>)</em>. Datatypes and backbone elements are created through HAPI's runtime definition and are not added to the model; they belong to the model once assigned into a resource. The pattern of grafting elements from seed files (<code>examples/servicerequest-protocol-testing/enum-seed/README.md</code>) was written before this and remains valid.</p>
+<h3 id="setting-the-id">Setting the id</h3>
+<p><code>setElementId(instance, id)</code> calls <code>setId(id)</code> on a resource and ignores other objects. <code>getElementId(instance)</code> returns the id part, or <code>null</code> for a resource without one and for non-resources. <code>getElementById(id)</code> compares the id <strong>part</strong> only and returns the first match, so equal ids on different resource types are ambiguous (<code>testGetElementById</code> finds <code>example-1</code>). A loaded resource's <code>id</code> property still holds the full <code>Type/id</code> form <em>(run)</em>.</p>
+<h3 id="enumeration-literals">Enumeration literals</h3>
+<p><code>getEnumerationValue(enumeration, label)</code> resolves a bound code to HAPI's real enum constant; <code>label</code> is the FHIR code. <code>enumeration</code> is whatever precedes the <code>#</code> in an EOL literal, in one of three forms:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Form</th>
+<th>Example</th>
+<th>Resolves</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>EnumName</code></td>
+<td><code>ServiceRequestStatus</code>, <code>AdministrativeGender</code></td>
+<td>The simple name of the Java enum, searched over every enum-bound field of every resource and datatype of the FHIR version (built once, on first use). A simple name shared by two different enums is not resolved.</td>
+</tr>
+<tr class="even">
+<td><code>OwnerType.EnumName</code></td>
+<td><code>HumanName.NameUse</code></td>
+<td>The enum that one field of the owner (a resource or datatype) is bound to.</td>
+</tr>
+<tr class="odd">
+<td><code>OwnerType.fieldName</code></td>
+<td><code>ServiceRequest.status</code></td>
+<td>The enum bound to that field.</td>
+</tr>
+</tbody>
+</table>
+<p>The constant always comes from the field's own <code>IBaseEnumFactory</code> (<code>fromCode</code>), the object HAPI's parser uses.</p>
+<pre class="java"><code>Object status = model.getEnumerationValue(&quot;ServiceRequestStatus&quot;, &quot;active&quot;);
+// ServiceRequest.ServiceRequestStatus.ACTIVE  (FhirEnumLiteralTest, R4 and R5)
+Object same = model.getEnumerationValue(&quot;ServiceRequest.status&quot;, &quot;active&quot;);   // testGetEnumerationValueResolvesRealBoundEnum</code></pre>
+<p>It throws <code>EolEnumerationValueNotFoundException</code> for an unknown enum name or owner, a member that is neither an enum-bound field nor the enum of one, and an invalid label (<code>testGetEnumerationValueInvalidLabelThrows</code>, <code>testGetEnumerationValueUnknownFieldThrows</code>, <code>FhirEnumLiteralTest</code>). R5 differs from R4 in which enum a field uses (<code>ServiceRequest.status</code> is <code>Enumerations.RequestStatus</code> in R5, so the type-only form there is <code>RequestStatus</code>).</p>
+<p>From EOL, Epsilon's <code>Model!Type#literal</code> hands the text between <code>!</code> and <code>#</code> to this method, so all three work <em>(run, <code>FhirEnumLiteralTest#fromEol</code>)</em>:</p>
+<pre><code>var r = new FHIR!ServiceRequest;
+r.status = FHIR!ServiceRequestStatus#active;      // type-only form
+var u = FHIR!NameUse#official;                    // HumanName.NameUse
+var v = FHIR!`ServiceRequest.status`#active;      // owner.field, in backticks because of the dot</code></pre>
+<p>An unquoted dotted name does not parse before <code>#</code> (<code>FHIR!ServiceRequest.status#active</code>: EOL reads the dot as a property access), so the dotted forms need backticks. Assigning the code as a string also works for a resource property (<code>r.status = "active"</code>, see <a href="#writing-fhirpropertysetterinvokeobject-property-value-context">Writing</a>).</p>
+<h3 id="modifying">Modifying</h3>
+<p>A script modifies resources by assigning properties (see <a href="#property-access">Property access</a>) or by calling HAPI methods on the object. Nothing tracks changes: the model has no dirty state, and <code>store()</code> writes every resource it holds.</p>
+<h3 id="deleteelementinstance"><code>deleteElement(instance)</code></h3>
+<p>Removes the object from the top-level list. For a nested element it does nothing (<code>List.remove</code> finds nothing) and does not raise. It does not delete anything from a source: see <a href="#store-behaviour">Store behaviour</a>. Test: <code>testDeleteElement</code>.</p>
+<h2 id="sources-files-and-servers">Sources: files and servers</h2>
+<p>A source implements <code>FhirResourceSource</code> (<code>loadResources()</code> and <code>storeResources(Collection)</code>), holds no resources, and knows nothing about Epsilon. The model keeps the source it chose in <code>load()</code> so that <code>store()</code> writes back to it.</p>
+<h3 id="fhirfilesource"><code>FhirFileSource</code></h3>
+<p>Load:</p>
+<ul>
+<li>Lists the directory with <code>File.listFiles()</code>. A path that is not a directory, or an unreadable directory, gives an empty list without an error <em>(run: a missing directory gave an empty model)</em>. Subdirectories are not entered.</li>
+<li>Takes a file when its lower-cased name ends in <code>.json</code> (HAPI JSON parser) or <code>.xml</code> (HAPI XML parser); <code>X.JSON</code> counts. All other files are ignored.</li>
+<li>A file that cannot be read or parsed is skipped, with one line on standard error: <code>Skipping invalid FHIR file: &lt;name&gt; (&lt;message&gt;)</code>. Nothing is raised, so a directory of unparseable files gives an empty model.</li>
+<li>Order is that of <code>listFiles()</code>, which Java does not specify. Do not depend on the order of <code>allContents()</code>.</li>
+<li><code>resourceTypes</code> is not applied. Every parseable file is loaded.</li>
+</ul>
+<p>Test data: <code>bundles/org.eclipse.epsilon.emc.fhir.test/resources</code> has two JSON patients, one XML patient and one JSON observation (<code>testAllContents</code>: 4).</p>
+<h3 id="fhirserversource"><code>FhirServerSource</code></h3>
+<p>Load:</p>
+<ul>
+<li><code>fhirContext.newRestfulGenericClient(serverUrl)</code> with no further configuration: no authentication, headers, timeout or paging settings exist in the driver.</li>
+<li>For each type in <code>resourceTypes</code> (default <code>Patient</code> and <code>Observation</code> when the property is unset), one search <code>client.search().forResource(type).returnBundle(Bundle)</code>. The resources of <strong>that one result bundle</strong> are added, through <code>BundleUtil.toListOfResources</code>. There is no code that follows <code>next</code> links, so only the first page the server returns is loaded; a server may also put other resource types (for example an <code>OperationOutcome</code>) in a bundle.</li>
+<li>Type names are not trimmed: <code>"Patient, Observation"</code> asks the server for <code> Observation</code>.</li>
+<li>A failing type is reported on standard error as <code>Failed to load &lt;type&gt; from server: &lt;message&gt;</code> and the loop continues. <code>load()</code> therefore does not fail when the server is unreachable: the model is empty <em>(run: an unreachable URL gave an empty model after two <code>Failed to load</code> lines)</em>.</li>
+</ul>
+<p>Server tests: <code>FhirServerIntegrationTest</code> (skipped unless <code>FHIR_SERVER_URL</code> is set) and <code>FhirServerContainerIT</code> in <code>tests/org.eclipse.epsilon.emc.fhir.it</code> (starts <code>hapiproject/hapi:v7.6.0</code> with Testcontainers and is skipped without a usable Docker). Its Javadoc notes that HAPI's search index is asynchronous, so a resource may not appear in a search for some seconds after it is created.</p>
+<h3 id="limits-that-follow">Limits that follow</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Limit</th>
+<th>Source of the statement</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>The filter <code>resourceTypes</code> is for servers only.</td>
+<td><code>FhirFileSource</code> has no filter parameter.</td>
+</tr>
+<tr class="even">
+<td>Only the first result page per type, and the server's default page size.</td>
+<td><code>FhirServerSource.loadResources</code> has no paging code.</td>
+</tr>
+<tr class="odd">
+<td>No authentication or custom headers.</td>
+<td><code>FhirServerSource</code> creates a bare client.</td>
+</tr>
+<tr class="even">
+<td>One search per type, with no search parameters. A subset of a type cannot be requested.</td>
+<td><code>search().forResource(type)</code> only.</td>
+</tr>
+<tr class="odd">
+<td>An unreachable server or a bad type name is not an error at load time.</td>
+<td>Per-type <code>catch</code>, message on standard error.</td>
+</tr>
+<tr class="even">
+<td>An unparseable file is not an error at load time.</td>
+<td>Per-file <code>catch</code>, message on standard error.</td>
+</tr>
+<tr class="odd">
+<td><code>sourceType</code> is not validated.</td>
+<td>Only <code>server</code> is recognised.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="store-behaviour">Store behaviour</h2>
+<p>Two methods store. Both return <code>true</code> or <code>false</code>; neither throws.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Call</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>store()</code></td>
+<td><code>false</code> if the model has no source (neither a usable <code>directory</code> nor, with <code>sourceType=server</code>, a <code>serverUrl</code>; empty values do not count, whether configured through the setters or through <code>load(StringProperties, ...)</code>). Otherwise <code>source.storeResources(resources)</code> and <code>true</code>; any exception gives <code>false</code>.</td>
+</tr>
+<tr class="even">
+<td><code>store(location)</code></td>
+<td>Writes every resource to the directory <code>location</code> through a <code>FhirFileSource</code>, whatever the model's own source, and returns <code>true</code>; any exception gives <code>false</code>. This is the method behind <code>&lt;epsilon.storeModel model="FHIR" target="output/"/&gt;</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>File sink (<code>FhirFileSource.storeResources</code>), checked by running a store over a copy of the test directory:</p>
+<ul>
+<li>Creates the directory if it does not exist.</li>
+<li>Writes one file per resource, pretty-printed JSON, named <code>&lt;ResourceType&gt;-&lt;id&gt;.json</code>, where <code>&lt;id&gt;</code> is the id part, or, for a resource without an id, the zero-based position of the resource in the list <em>(run: a new <code>Patient</code> in a model of four became <code>Patient-4.json</code>)</em>.</li>
+<li>Overwrites a file of the same name. It never deletes a file.</li>
+<li>Writes <strong>all</strong> resources, changed or not, and always as JSON. A resource loaded from <code>Patient-3.xml</code> is written as <code>Patient-&lt;id&gt;.json</code>; the XML file stays.</li>
+<li>The file name comes from the resource id, not from the name of the file it was loaded from. Storing back into the directory it was loaded from therefore <strong>adds</strong> <code>Patient-example-1.json</code> next to the original <code>Patient-1.json</code> when both hold id <code>example-1</code> <em>(run)</em>. Use <code>store(location)</code> with another directory to avoid duplicates.</li>
+<li>A resource that was deleted with <code>deleteElement</code> is not written, but its old file is not removed.</li>
+</ul>
+<p>Server sink (<code>FhirServerSource.storeResources</code>):</p>
+<ul>
+<li>A resource with an id part is sent with <code>update</code> (PUT); one without with <code>create</code> (POST). Every resource in the model is sent, including ones that were just loaded unchanged.</li>
+<li>The id the server assigns on <code>create</code> is not copied back into the object. Storing the same model a second time sends the same resource again as a <code>create</code>, and a server that does not deduplicate holds it twice.</li>
+<li>Nothing is ever deleted on the server.</li>
+<li>The first exception stops the loop and makes <code>store()</code> return <code>false</code>; earlier resources have already been sent. Storing an <strong>empty</strong> model does not contact the server and returns <code>true</code> <em>(run)</em>.</li>
+<li><code>FhirServerContainerIT.testCreateViaModelAndStore</code> checks that <code>store()</code> returns <code>true</code> after <code>createInstance</code> and a name; it does not read the resource back, because of the search delay.</li>
+</ul>
+<p><code>storeOnDisposal</code> is Epsilon's property; what <code>dispose()</code> does with it is defined by Epsilon's <code>Model</code> class and is not changed by <code>FhirModel</code>, which does not override <code>dispose()</code>.</p>
+<h2 id="r4-and-r5">R4 and R5</h2>
+<p><code>fhirVersion</code> selects the HAPI structures: <code>org.hl7.fhir.r4.model.*</code> or <code>org.hl7.fhir.r5.model.*</code>. Everything above applies to both; the type names are the version's own (R5 has resources R4 lacks). One model has one version. A directory is parsed with the one configured parser; what HAPI does with a file of the other version is not tested here.</p>
+<p>Test coverage is uneven. <code>FhirModelTest</code>, <code>FhirPropertyTest</code> and the server tests use R4 only. The only R5 test of this bundle is <code>FhirTypeResolverTest.testIsKindOfDomainResourceInR5</code> (a <code>Patient</code> is a <code>DomainResource</code>, a <code>Bundle</code> is not). The R5 property getter, setter and file source are not exercised by a test in the repository.</p>
+<p>No driver converts between versions: the <code>FHIR</code> model, the conformance model and the logical-model driver each parse, hold and write the one version they are configured with (<a href="../foundations/logical-driver.html#loading">logical driver: loading</a>).</p>
+<h2 id="tests-that-cover-this-page">Tests that cover this page</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Test class (bundle <code>org.eclipse.epsilon.emc.fhir.test</code>)</th>
+<th>Covers</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>FhirModelTest</code></td>
+<td>Loading from a directory, <code>getAllOfType</code>/<code>getAllOfKind</code>, <code>isOfType</code>/<code>isOfKind</code>, <code>createInstance</code> for a resource and a backbone element, <code>deleteElement</code>, <code>getElementById</code>, <code>getEnumerationValue</code>, <code>hasType</code>, <code>owns</code></td>
+</tr>
+<tr class="even">
+<td><code>FhirPropertyTest</code></td>
+<td>Getter on a loaded patient; setter coercion for <code>id</code>, <code>code</code>, <code>birthDate</code></td>
+</tr>
+<tr class="odd">
+<td><code>FhirTypeResolverTest</code></td>
+<td><code>getTypeNames</code>, <code>hasType</code>, <code>getTypeNameOf</code>, <code>isTypeOf</code>/<code>isKindOf</code> (R4, R5), <code>resolveClass</code>, <code>resolveElementClass</code>, <code>registerProfileType</code>, <code>getPropertyNames</code></td>
+</tr>
+<tr class="even">
+<td><code>FhirMultiValuedPropertyTest</code>, <code>FhirDatatypeTypesTest</code>, <code>FhirEnumLiteralTest</code>, <code>FhirModelPropertiesTest</code></td>
+<td>Repeating properties as collections; datatypes and backbone elements as types (R4 and R5, from EOL); enum literals; empty properties as absent</td>
+</tr>
+<tr class="odd">
+<td><code>FhirValidationTest</code></td>
+<td>HAPI JSON and XML round trips only; it does not call the driver</td>
+</tr>
+<tr class="even">
+<td><code>FhirServerIntegrationTest</code>, <code>FhirServerContainerIT</code></td>
+<td>Server load, create and store, multiple resource types (need a server or Docker)</td>
+</tr>
+<tr class="odd">
+<td><code>ModelTypeRegistryTest</code>, <code>AntModelTypeTest</code> (<code>tests/org.eclipse.epsilon.emc.fhir.osgi</code>)</td>
+<td>The <code>FHIR</code> type registers and loads through <code>&lt;epsilon.loadModel type="FHIR"&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>The bundle <code>org.eclipse.epsilon.emc.fhir.test</code> is a fragment of <code>org.eclipse.epsilon.emc.fhir</code> (<code>Fragment-Host</code> in its manifest) and runs in the CI job <code>osgi-test</code> (<code>.gitlab-ci.yml</code>); see the <a href="../views/development-view.html">development view</a>.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/configuration-reference.html">Configuration reference</a>: all properties of all three model types.</li>
+<li><a href="../foundations/ant-and-headless.html">Ant and headless use</a>: <code>epsilon.loadModel</code>, <code>epsilon.storeModel</code>, and the operation-contributor shim.</li>
+<li><a href="../foundations/troubleshooting.html">Troubleshooting</a>: messages and silent behaviours by phase.</li>
+<li><a href="../foundations/logical-driver.html">Logical model driver</a>: the third model type (logical models as HAPI <code>StructureDefinition</code>s).</li>
+<li><a href="../philosophy/three-views-of-fhir.html">Three views of FHIR</a>: why instance, conformance and logical models are separate.</li>
+<li><a href="../views/logical-view.html">Logical view</a>: classes and bundles, including how the conformance bundle reuses <code>FhirTypeResolver</code> and the property getter.</li>
+</ul>
+<h2 id="open-questions">Open questions</h2>
+<ol type="1">
+<li><strong>Stale statements elsewhere.</strong> <code>examples/servicerequest-protocol-testing/enum-seed/README.md</code> says <code>getEnumerationValue</code> is an unimplemented stub that always throws and that <code>createInstance</code> cannot build datatypes. The code now implements both (tests <code>testGetEnumerationValueResolvesRealBoundEnum</code>, <code>testCreateInstanceBackboneElement</code>); Both are now reachable from EOL (see <a href="#enumeration-literals">Enumeration literals</a> and <a href="#creating-modifying-and-deleting">the <code>new</code> operator</a>); that README and the one in <code>examples/servicerequest-protocol-testing</code> keep the story of the time they were written. The former hand-written help pages <code>property-access.html</code> and <code>type-system.html</code> contained statements that disagreed with the code (setter order; <code>allInstances()</code> as an exact-type query, which is <code>getAllOfKind</code>). Those pages are retired and are now redirects to this page, so nothing remains to correct.</li>
+<li><strong>Server paging and authentication.</strong> Neither exists. No OpenSpec change in <code>openspec/changes</code> plans them (searched by file name only).</li>
+<li><strong>R5 coverage.</strong> See <a href="#r4-and-r5">R4 and R5</a>: no R5 test for the property getter, the setter, or the file source.</li>
+</ol>
+<p class="generated">Generated from <code>docs/foundations/instance-driver.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

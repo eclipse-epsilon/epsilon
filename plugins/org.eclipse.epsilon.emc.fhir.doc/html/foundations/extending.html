@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="docs/tools/build-eclipse-help.py">
+<title>Extending fhir-emc - FHIR EMC Driver</title>
+<link rel="stylesheet" type="text/css" href="../help.css">
+</head>
+<body>
+<h1 id="extending-fhir-emc">Extending fhir-emc</h1>
+<p>This page is a cookbook for the five most common changes to the drivers: adding an EOL operation, adding a model property from the driver to the documentation, adding a layer to the validation-support chain, adding a field to a configuration dialog, and supporting another FHIR version. Each recipe names the files that change and cites a real commit that did the same thing, so you can read the diff of the precedent first (<code>git show &lt;hash&gt;</code>). Build and test commands are in the <a href="../foundations/developer-guide.html">developer guide</a>; the architecture the recipes assume is in the <a href="../views/logical-view.html">logical view</a> and the <a href="../views/process-view.html">process view</a>.</p>
+<p>Conventions used below. Paths are relative to the repository root and abbreviated: <code>conformance/</code> is <code>bundles/org.eclipse.epsilon.emc.fhir.conformance/src/org/eclipse/epsilon/emc/fhir/conformance/</code>, <code>dt/</code> is <code>bundles/org.eclipse.epsilon.emc.fhir.dt/src/org/eclipse/epsilon/emc/fhir/dt/</code>, <code>ui/</code> is <code>tests/org.eclipse.epsilon.emc.fhir.ui/src/org/eclipse/epsilon/emc/fhir/ui/</code>, and <code>doc/</code> is <code>bundles/org.eclipse.epsilon.emc.fhir.doc/</code>. A snippet marked "adapted from" was changed from the named file; every other snippet is quoted.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Recipe</th>
+<th>Precedent commits</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a href="#1-add-an-eol-operation">1. Add an EOL operation</a></td>
+<td><code>f29ae6b</code> (<code>validate()</code>, <code>evaluate()</code>), <code>22392b0</code> (<code>storeFsh</code>), <code>a3353dc</code>, <code>ee0d772</code></td>
+</tr>
+<tr class="even">
+<td><a href="#2-add-a-model-property-end-to-end">2. Add a model property end to end</a></td>
+<td><code>7d2e334</code> (<code>useBaseSpec</code>, <code>generateSnapshots</code>, <code>terminologyServer</code>), <code>d154263</code>, <code>7a2b9be</code>, <code>4bc18ba</code>, <code>4bb6e67</code>, <code>dec1202</code></td>
+</tr>
+<tr class="odd">
+<td><a href="#3-add-a-validation-support-layer">3. Add a validation-support layer</a></td>
+<td><code>7d2e334</code> (the chain), <code>a5d89cf</code> (deps)</td>
+</tr>
+<tr class="even">
+<td><a href="#4-add-a-dialog-field">4. Add a dialog field</a></td>
+<td><code>4bc18ba</code> (the dialogs), <code>fcc684e</code>, <code>7d8aac0</code> (changes to one)</td>
+</tr>
+<tr class="odd">
+<td><a href="#5-support-a-new-fhir-version">5. Support a new FHIR version</a></td>
+<td><code>ccb9af2</code> (logical R4 and R5), <code>6273447</code> (conformance R4 and R5). No third version has been added.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="1-add-an-eol-operation">1. Add an EOL operation</h2>
+<p><strong>What an operation is.</strong> An operation contributor is a subclass of Epsilon's <code>OperationContributor</code>. Its <code>contributesTo(Object target)</code> says which values the operations apply to, and each public method becomes an EOL operation of that name on those values; <code>getTarget()</code> is the value the operation was called on and <code>getContext()</code> the running module's context. The conformance bundle has four contributors and the logical bundle one; the <a href="../views/logical-view.html#operation-contributors">logical view</a> lists them and what each applies to.</p>
+<p><strong>Precedent.</strong> <code>f29ae6b</code> added <code>resource.validate()</code>, <code>resource.validate(profileUrl)</code> and <code>x.evaluate(fhirpath)</code>. It needed a new contributor because the target set differs from the existing ones (any resource or element, not only StructureDefinition and ValueSet). <code>22392b0</code> added <code>storeFsh</code> to an existing contributor.</p>
+<h3 id="files">Files</h3>
+<table>
+<thead>
+<tr class="header">
+<th>File</th>
+<th>Change</th>
+<th>Needed when</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>conformance/&lt;YourContributor&gt;.java</code> (new) or an existing contributor</td>
+<td>A public method per operation. Override <code>contributesTo</code>. Keep the two constructors the existing contributors have: no-argument (for the extension point; it looks models up in <code>getContext().getModelRepository()</code>) and one bound to a model.</td>
+<td>always</td>
+</tr>
+<tr class="even">
+<td><code>conformance/FhirConformanceModel.java</code></td>
+<td>A public method that does the work and wraps HAPI calls in <code>try (BundleClassLoaderScope scope = BundleClassLoaderScope.enter()) { ... }</code>. The six existing HAPI-facing methods all do (<code>getValidationSupport</code>, <code>snapshot</code>, <code>expand</code>, <code>contains</code>, <code>validate</code>, <code>evaluate</code>).</td>
+<td>the operation calls HAPI</td>
+</tr>
+<tr class="odd">
+<td><code>conformance/ConformanceEngine.java</code></td>
+<td>The HAPI-level implementation, if it needs the validation-support chain</td>
+<td>the operation needs the chain</td>
+</tr>
+<tr class="even">
+<td><code>conformance/Issue.java</code> or another small record</td>
+<td>A result type scripts can read (<code>i.severity</code>, <code>i.message</code>)</td>
+<td>the result is not a primitive or a HAPI object</td>
+</tr>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.conformance/plugin.xml</code></td>
+<td>One <code>&lt;operationContributor class="..."/&gt;</code> under the <code>org.eclipse.epsilon.common.dt.operationContributor</code> extension</td>
+<td>a new contributor class</td>
+</tr>
+<tr class="even">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.deps/META-INF/MANIFEST.MF</code></td>
+<td><code>Export-Package</code> entries for any new HAPI package you import. <code>f29ae6b</code> added <code>ca.uhn.fhir.fhirpath</code>.</td>
+<td>the operation imports a HAPI package that is not exported yet</td>
+</tr>
+<tr class="odd">
+<td><code>conformance/src-test/.../&lt;Your&gt;Test.java</code></td>
+<td>Unit test, see below</td>
+<td>always</td>
+</tr>
+<tr class="even">
+<td><code>tests/org.eclipse.epsilon.emc.fhir.osgi/.../AntModelTypeTest.java</code></td>
+<td>A case that runs the operation through <code>epsilon.eol</code> and a <code>ModelReference</code></td>
+<td>the operation uses the engine or HAPI</td>
+</tr>
+<tr class="odd">
+<td><code>README.md</code>, the contributor's Javadoc, the table in <code>docs/views/logical-view.md</code></td>
+<td>Document the operation</td>
+<td>always</td>
+</tr>
+</tbody>
+</table>
+<h3 id="steps">Steps</h3>
+<ol type="1">
+<li><p><strong>Pick the contributor by target.</strong> If the existing <code>contributesTo</code> already covers your target, add a public method to that class (as <code>22392b0</code> did to <code>LogicalModelOperationContributor</code>, since replaced by <code>LogicalModelAuthoring</code>). If it does not, write a new class, as <code>f29ae6b</code> did. Use the same target test your neighbours use, so that two contributors do not claim the same value.</p></li>
+<li><p><strong>Write the method.</strong> Signature, return type and exceptions are the script's API, so choose them as a contract. From <code>ConformanceValidationContributor</code>:</p>
+<pre class="java"><code>/** The issues from validating the target resource against its declared profiles and the named profile. */
+public List&lt;Issue&gt; validate(String profileUrl) {
+    if (!(getTarget() instanceof IBaseResource resource)) {
+        throw new ConformanceEngineException(&quot;validate() needs a resource, not &quot; + getTarget());
+    }
+    return modelOf(resource).validate(resource, profileUrl);
+}</code></pre>
+<p>Overloads are separate operations by argument count (<code>validate()</code> and <code>validate(String)</code> both exist). Failures are unchecked exceptions with a message that names the cause; <code>ConformanceEngineException</code> is the one used by the contributors.</p></li>
+<li><p><strong>Find the model.</strong> Do not use <code>instanceof FhirConformanceModel</code> on what the repository returns. Under the Ant tasks the repository holds a <code>ModelReference</code>, so go through <code>ConformanceModels.unwrap(model)</code> as <code>models()</code> in <code>ConformanceValidationContributor</code> does (fix in <code>a3353dc</code>).</p></li>
+<li><p><strong>Do the HAPI work in the model, inside the class-loader scope.</strong> Without <code>BundleClassLoaderScope</code> the operation passes in plain unit tests and fails under Ant with <code>HAPI-2200: No Cache Service Providers found</code> (<code>BundleClassLoaderScope</code> Javadoc; <code>ee0d772</code>, <code>a3353dc</code>).</p></li>
+<li><p><strong>Register it (new contributor only).</strong> In <code>plugin.xml</code>:</p>
+<pre class="xml"><code>&lt;extension point=&quot;org.eclipse.epsilon.common.dt.operationContributor&quot;&gt;
+   &lt;operationContributor class=&quot;org.eclipse.epsilon.emc.fhir.conformance.ConformanceValidationContributor&quot;/&gt;
+&lt;/extension&gt;</code></pre>
+<p>(from <code>bundles/org.eclipse.epsilon.emc.fhir.conformance/plugin.xml</code>; the element is one of several inside the same extension). The point is <code>org.eclipse.epsilon.common.dt.operationContributor</code>; an earlier, non-existent name (<code>org.eclipse.epsilon.eol.operationContributors</code>) was registered by mistake and the operations were "not found" (<code>ee0d772</code>). For the logical bundle the same element goes in its own <code>plugin.xml</code>.</p></li>
+<li><p><strong>Headless use: nothing to add per operation.</strong> There is no list of operations or contributors to extend in <code>FhirOperationContributors</code>. <code>install(IEolContext)</code> reads every <code>class</code> attribute registered at the extension point and adds a contributor that the context's registry does not already hold, so a new <code>&lt;operationContributor&gt;</code> element is discovered by it. It is needed only for Epsilon builds before 2.9.0.202610022019, whose Ant tasks do not read the extension point; newer builds discover contributors themselves, and then <code>install</code> adds nothing (<code>FhirOperationContributors</code> Javadoc; task 6.3 of <code>conformance-on-hapi</code>). A script on an old build calls it first:</p>
+<pre class="eol"><code>new Native(&quot;org.eclipse.epsilon.emc.fhir.FhirOperationContributors&quot;).install();</code></pre>
+<p>(from <code>FhirOperationContributors</code>' Javadoc and <code>AntContributorDiscoveryTest.INSTALL</code>).</p></li>
+<li><p><strong>Test it three ways.</strong></p>
+<ul>
+<li><p><em>Plain unit test.</em> Register the contributor on a module by hand, as the fixtures do (adapted from <code>AuthoringFixture.eol</code>):</p>
+<pre class="java"><code>EolModule module = new EolModule();
+module.parse(program);
+module.getContext().getModelRepository().addModel(model);
+module.getContext().getOperationContributorRegistry().add(new ConformanceValidationContributor());
+return module.execute();</code></pre>
+<p>Cover R4 and R5 (<code>ConformanceValidationTest</code> loops over both versions) and the error message of every failure you throw.</p></li>
+<li><p><em>Equinox.</em> If the operation reaches HAPI, add a case to <code>AntModelTypeTest</code> that runs it in an <code>epsilon.eol</code> task over a <code>&lt;model ref="C"/&gt;</code> (<code>validateAndEvaluateRunInAnEolTask</code> is the precedent). This is what catches a missing class-loader scope, a missing export and a missing <code>ModelReference</code> unwrap.</p></li>
+<li><p><em>Registration.</em> <code>OperationContributorInstallTest</code> asserts that three named contributors are installed (<code>ConformanceEngineContributor</code>, <code>ConformanceOperationContributor</code>, <code>ConformanceAuthoring</code>); it does not name <code>ConformanceValidationContributor</code>. Add your class to that list if you want the registration pinned.</p></li>
+</ul></li>
+<li><p><strong>Document.</strong> Put an EOL snippet in the contributor's Javadoc (the existing ones do), add the operation to the README and to the contributor table of the logical view, and say whether it needs network.</p></li>
+</ol>
+<h3 id="checks">Checks</h3>
+<p><code>mvn -B test</code> for the bundle, then <code>mvn -B verify -pl bundles/org.eclipse.epsilon.emc.fhir.test,tests/org.eclipse.epsilon.emc.fhir.osgi -am</code> (<a href="../foundations/developer-guide.html#2-running-the-tests">commands</a>).</p>
+<h2 id="2-add-a-model-property-end-to-end">2. Add a model property end to end</h2>
+<p><strong>The path.</strong> A property is a string key in the <code>StringProperties</code> handed to <code>Model.load(properties, resolver)</code>. It reaches the driver from three places that all use the same key: an Ant <code>&lt;parameter name="..."&gt;</code> of <code>epsilon.loadModel</code>, a launch configuration's stored properties, and Java (<code>FhirConformanceModelLoadTask.createModel(name, properties)</code>). Nothing registers a key anywhere. The driver reads it, and the dialog reads and writes it through a settings class.</p>
+<p><strong>Worked example: a boolean with a default, <code>useBaseSpec</code> in <code>FHIRConformance</code>.</strong> The same shape applies to <code>FHIR</code> (<code>FhirModel</code>, <code>FhirModelSettings</code>, <code>FhirModelConfigurationDialog</code>) and <code>FHIRLogicalModel</code> (<code>FhirLogicalModelDriver</code>, <code>LogicalModelSettings</code>, <code>LogicalModelConfigurationDialog</code>).</p>
+<p><strong>Precedent.</strong> The driver side: <code>7d2e334</code> added <code>useBaseSpec</code>, <code>generateSnapshots</code> and <code>terminologyServer</code> (constants, fields, <code>load</code>, accessors, class Javadoc) and <code>dec1202</code> documented them in the README. The default constants: <code>d154263</code> named every default so that the settings classes can read them ("no behaviour change"). The dialog side: <code>7a2b9be</code> (settings classes and tests), <code>4bc18ba</code> (dialogs), <code>4bb6e67</code> (help pages), <code>7d8aac0</code> (UI tests).</p>
+<h3 id="files-1">Files</h3>
+<table>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>File</th>
+<th>Change</th>
+<th>Precedent</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td><code>conformance/FhirConformanceModel.java</code></td>
+<td>Constant <code>PROPERTY_USE_BASE_SPEC = "useBaseSpec"</code>; constant <code>DEFAULT_USE_BASE_SPEC</code>; field initialised from the default; read in <code>load(StringProperties, IRelativePathResolver)</code>; getter and setter; a <code>&lt;li&gt;</code> in the class Javadoc</td>
+<td><code>7d2e334</code>, <code>d154263</code></td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td><code>conformance/FhirConformanceModelLoadTask.java</code></td>
+<td>Name the property in the <code>@param properties</code> Javadoc (documentation only; the method passes every property through)</td>
+<td><code>7d2e334</code></td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td><code>dt/settings/ConformanceModelSettings.java</code></td>
+<td>New record component and its <code>@param</code>; normalisation in the compact constructor if it is optional text; <code>defaults()</code>; <code>fromProperties</code>; <code>toProperties</code>; rules in <code>validate()</code></td>
+<td><code>7a2b9be</code></td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.dt/src-test/.../ConformanceModelSettingsTest.java</code></td>
+<td>Default value, round trip, removal when blank, one test per validation rule</td>
+<td><code>7a2b9be</code></td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td><code>dt/ConformanceModelConfigurationDialog.java</code></td>
+<td>Widget, tooltip, <code>show</code>, <code>readSettings</code>: see <a href="#4-add-a-dialog-field">recipe 4</a></td>
+<td><code>4bc18ba</code></td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td><code>doc/html/dialog-conformance.html</code></td>
+<td>A table row: field label, key, default, when it matters</td>
+<td><code>4bb6e67</code></td>
+</tr>
+<tr class="odd">
+<td>7</td>
+<td><code>README.md</code></td>
+<td>A row in the <code>FHIRConformance</code> configuration table</td>
+<td><code>dec1202</code></td>
+</tr>
+<tr class="even">
+<td>8</td>
+<td><code>conformance/src-test/.../</code></td>
+<td>A driver test that sets the property and observes the behaviour</td>
+<td><code>7d2e334</code> (<code>FhirConformanceEngineTest</code>)</td>
+</tr>
+<tr class="odd">
+<td>9</td>
+<td><code>tests/org.eclipse.epsilon.emc.fhir.osgi/.../AntModelTypeTest.java</code></td>
+<td>Optional: a <code>&lt;parameter name="..."/&gt;</code> case, as <code>loadTaskPassesThePropertiesToTheModel</code> and <code>terminologyServerParameterIsUsedUnderAnt</code> do</td>
+<td><code>a8793ed</code> (<code>terminologyServerParameterIsUsedUnderAnt</code>), <code>70999bc</code> (<code>loadTaskPassesThePropertiesToTheModel</code>)</td>
+</tr>
+<tr class="even">
+<td>10</td>
+<td><code>ui/ConformanceDialogTest.java</code>, <code>ui/ScreenshotGenerator.java</code></td>
+<td>Add the key to the round-trip test's input and to the generator's <code>filled</code> properties; update the <code>CONFORMANCE_SIZE</code> constant if the dialog grew; regenerate the PNGs</td>
+<td><code>7d8aac0</code>, <code>20edc46</code></td>
+</tr>
+<tr class="odd">
+<td>11</td>
+<td><code>openspec/changes/&lt;change&gt;/specs/.../spec.md</code>, <code>tasks.md</code></td>
+<td>A requirement and scenario for the property; a task and its note</td>
+<td><code>fhir-emc-config-dialogs/specs/fhir-config-dialogs/spec.md</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="steps-1">Steps</h3>
+<ol type="1">
+<li><p><strong>Driver.</strong> Add the constants and the field, then read the key. This is the exact shape of the precedent, with the default named (after <code>d154263</code>):</p>
+<pre class="java"><code>public static final String PROPERTY_USE_BASE_SPEC = &quot;useBaseSpec&quot;;
+public static final boolean DEFAULT_USE_BASE_SPEC = true;
+// ...
+private boolean useBaseSpec = DEFAULT_USE_BASE_SPEC;
+// in load(StringProperties properties, IRelativePathResolver resolver):
+this.useBaseSpec = Boolean.parseBoolean(properties.getProperty(PROPERTY_USE_BASE_SPEC, String.valueOf(DEFAULT_USE_BASE_SPEC)));</code></pre>
+<p>For an optional text value use the private <code>optional(properties, KEY)</code> helper, which returns null for an unset or blank value (<code>StringProperties</code> yields <code>""</code> for an unset key). A boolean that is not <code>true</code>, in any case, reads as <code>false</code>; the dialogs deliberately match this.</p></li>
+<li><p><strong>Make it do something.</strong> <code>useBaseSpec</code> is passed to the engine in <code>load()</code>: <code>new ConformanceEngine(fhirContext, useBaseSpec, terminologyServer, baseSpecCacheFolder)</code>. Changing how the engine is built means <a href="#3-add-a-validation-support-layer">recipe 3</a>. Keep <code>load()</code> cheap: the engine builds its chain on first use, not at load.</p></li>
+<li><p><strong>Settings class.</strong> The dialogs never read the keys themselves; <code>ConformanceModelSettings</code> owns them. Add the component, include it in <code>defaults()</code> using the driver's <code>DEFAULT_*</code> constant, <code>fromProperties</code> (same <code>getProperty</code> call as the driver) and <code>toProperties</code>. In <code>toProperties</code> an absent optional value is removed with <code>put(p, key, null)</code>, never stored empty. In <code>validate()</code> add a rule only after reading the driver's load code: <code>Problem(property, message, severity, enforcedByDriver)</code> records whether the driver itself fails the load (<code>enforcedByDriver</code> true) or the rule exists for the dialog's user. Errors block OK, warnings do not. Several rules the design assumed were found to be more lenient in the driver; see the 2.x notes in <code>openspec/changes/fhir-emc-config-dialogs/tasks.md</code>.</p></li>
+<li><p><strong>Settings tests.</strong> Copy the pattern of <code>ConformanceModelSettingsTest</code>: a helper builds a settings object from key and value pairs; assert the default, the round trip, the removal of blank optionals (<code>toProperties</code> over a stale value) and each problem.</p></li>
+<li><p><strong>Dialog and help page.</strong> <a href="#4-add-a-dialog-field">Recipe 4</a>, then the table row in <code>doc/html/dialog-conformance.html</code> (the existing rows read: label, key in code font, default, when it matters).</p></li>
+<li><p><strong>Docs.</strong> README table row, class Javadoc, and <code>docs/</code> pages that list the properties.</p></li>
+<li><p><strong>Specification.</strong> Add a requirement with scenarios to the change's delta spec and a task with a note. If the property changes what a package loads, check <a href="../foundations/developer-guide.html#3-the-characterisation-test-policy">the characterisation policy</a> before touching any constant.</p></li>
+</ol>
+<h3 id="checks-1">Checks</h3>
+<p>Plain unit tests (settings and driver), the OSGi tests if the property is passed through Ant, then the UI tests and, if the layout changed, the screenshot generator.</p>
+<h2 id="3-add-a-validation-support-layer">3. Add a validation-support layer</h2>
+<p><strong>What the chain is.</strong> <code>ConformanceEngine.chain(resources, generation)</code> builds a HAPI <code>ValidationSupportChain</code> from a list of layers. Order is lookup order: the model's resources, the base specification, snapshot generation, the remote terminology server if configured, in-memory terminology, common code systems. The chain is built on first use and rebuilt when the model's <code>generation</code> counter has moved on. The base specification layer is kept across rebuilds. <a href="../views/process-view.html">Process view, section 2</a> explains when this happens.</p>
+<p><strong>Precedent.</strong> <code>7d2e334</code> created the engine and the chain; the optional remote layer in it is the pattern for an optional layer. <code>a5d89cf</code> shows the packaging side (a jar and exports the layer needed).</p>
+<h3 id="files-2">Files</h3>
+<table>
+<thead>
+<tr class="header">
+<th>File</th>
+<th>Change</th>
+<th>Precedent</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>conformance/ConformanceEngine.java</code></td>
+<td>Add the layer in <code>chain()</code> at the right position; add the constructor argument and field if it is configurable</td>
+<td><code>7d2e334</code></td>
+</tr>
+<tr class="even">
+<td><code>conformance/FhirConformanceModel.java</code></td>
+<td>Pass the new setting to <code>new ConformanceEngine(...)</code> in <code>load()</code> (and see <a href="#2-add-a-model-property-end-to-end">recipe 2</a> for the property itself)</td>
+<td><code>7d2e334</code></td>
+</tr>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.deps/pom.xml</code>, <code>META-INF/MANIFEST.MF</code></td>
+<td>If the layer needs a jar: the copy list and <code>Bundle-ClassPath</code>. If it uses a HAPI class from a package that is not exported: <code>Export-Package</code></td>
+<td><code>a5d89cf</code></td>
+</tr>
+<tr class="even">
+<td><code>conformance/src-test/.../FhirConformanceEngineTest.java</code></td>
+<td>A test on the layer list</td>
+<td><code>7d2e334</code></td>
+</tr>
+<tr class="odd">
+<td><code>tests/org.eclipse.epsilon.emc.fhir.osgi/.../ConformanceOsgiSmokeTest.java</code></td>
+<td>If the layer needs a jar, a test inside Equinox that fails without it</td>
+<td><code>a5d89cf</code>, task 6.4</td>
+</tr>
+<tr class="even">
+<td><code>conformance/doc-files/validation-chain.puml</code> and <code>.svg</code>, <code>docs/diagrams/</code></td>
+<td>Update the layer diagram</td>
+<td><code>2658e2f</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="steps-2">Steps</h3>
+<ol type="1">
+<li><p><strong>Decide the position.</strong> The remote layer sits ahead of the in-memory one so that a configured server is asked for what the loaded resources cannot answer; the loaded resources are first so that they win over the base specification. Put the new layer where the questions it should answer would otherwise be answered by a later layer.</p></li>
+<li><p><strong>Add it in <code>chain()</code>.</strong> The existing code (excerpt):</p>
+<pre class="java"><code>List&lt;IValidationSupport&gt; layers = new ArrayList&lt;&gt;();
+layers.add(loaded);
+if (useBaseSpec &amp;&amp; !hasCore) layers.add(baseSpec());
+layers.add(new SnapshotGeneratingValidationSupport(context));
+if (terminologyServer != null) layers.add(new RemoteTerminologyServiceValidationSupport(context, terminologyServer));
+layers.add(new InMemoryTerminologyServerValidationSupport(context));
+layers.add(new CommonCodeSystemsTerminologyService(context));
+chain = new ValidationSupportChain(layers);</code></pre>
+<p>An optional layer is guarded by a condition, so the default chain does not change. The default chain makes no network request, and a test asserts it (<code>defaultChainHasNoNetworkLayerAndMakesNoRequests</code>). A layer that would reach the network must be off by default.</p></li>
+<li><p><strong>Respect the engine's invariants</strong> (class Javadoc of <code>ConformanceEngine</code>): staleness is decided by the generation counter, so a layer built from the model's resources must be rebuilt with the chain; expensive state that does not depend on the resources (the base specification) is kept in a field and survives rebuilds, as <code>baseSpec</code> does (<code>baseSpecLoads()</code> counts how often it was read); snapshotless StructureDefinitions are served as shield copies, so do not register the model's own objects in a way that lets HAPI generate a snapshot on them; <code>chain</code>, <code>ensureSnapshot</code>, <code>validate</code> and <code>evaluate</code> are <code>synchronized</code> on the engine.</p></li>
+<li><p><strong>Packaging.</strong> Run the code inside Equinox before you trust it. A missing jar or export fails only there (<a href="../foundations/developer-guide.html#7-packaging-pitfalls-and-where-the-repository-records-them">pitfalls</a>).</p></li>
+<li><p><strong>Test.</strong> Assert the layer's presence and order the way the existing tests do (adapted from <code>terminologyServerAddsARemoteLayerAheadOfTheInMemoryOne</code>):</p>
+<pre class="java"><code>List&lt;?&gt; layers = model.getValidationSupport().getValidationSupports();
+// find the index of your layer class and of a neighbour; assert the order</code></pre>
+<p>Also assert that a change to the model's resources rebuilds the chain once (<code>model.chainBuilds()</code>) and that the default configuration does not add the layer.</p></li>
+<li><p><strong>Document.</strong> Update the layer diagram and the process view's chain section.</p></li>
+</ol>
+<h2 id="4-add-a-dialog-field">4. Add a dialog field</h2>
+<p><strong>What a dialog is.</strong> Each dialog extends Epsilon's <code>AbstractModelConfigurationDialog</code> and is a thin mapping between widgets and a settings record (<code>FhirModelSettings</code>, <code>ConformanceModelSettings</code>, <code>LogicalModelSettings</code>). It builds rows with the helpers in <code>DialogSupport</code> (<code>textRow</code>, <code>versionRow</code>, <code>checkbox</code>, <code>radio</code>, <code>directoryRow</code>, <code>fileRow</code>), shows the first problem from <code>settings.validate()</code> through <code>DialogSupport.Feedback</code> (error in the title area and OK disabled; a warning leaves OK enabled), and writes the record back in <code>storeProperties()</code>.</p>
+<p><strong>Precedent.</strong> <code>4bc18ba</code> wrote the three dialogs. <code>fcc684e</code> is a change to one field: the Package version field was disabled without a package id, which made its own warning impossible to clear, so it stays enabled; it touched the dialog, <code>ConformanceDialogTest</code>, the help page, the doc README and the regenerated screenshots. <code>7d8aac0</code> fixed the package-file row, which did not call <code>packageChanged</code>, so <code>Resolve dependencies</code> stayed disabled.</p>
+<h3 id="files-3">Files</h3>
+<table>
+<thead>
+<tr class="header">
+<th>File</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>dt/ConformanceModelConfigurationDialog.java</code> (or the FHIR or logical dialog)</td>
+<td>Field; row in <code>createGroups</code>; <code>show(...)</code>; <code>readSettings()</code>; enabling rule if any</td>
+</tr>
+<tr class="even">
+<td><code>dt/settings/*Settings.java</code></td>
+<td>If the property is new: <a href="#2-add-a-model-property-end-to-end">recipe 2</a> steps 3 and 4</td>
+</tr>
+<tr class="odd">
+<td><code>ui/ConformanceDialogTest.java</code></td>
+<td>Fill, press OK, assert the stored key; add the key to the round-trip test input</td>
+</tr>
+<tr class="even">
+<td><code>ui/ScreenshotGenerator.java</code></td>
+<td>The <code>filled</code> properties; the size constant if the dialog grew</td>
+</tr>
+<tr class="odd">
+<td><code>doc/html/dialog-conformance.html</code></td>
+<td>Table row</td>
+</tr>
+<tr class="even">
+<td><code>doc/html/images/dialogs/*.png</code></td>
+<td>Regenerated</td>
+</tr>
+</tbody>
+</table>
+<h3 id="steps-3">Steps</h3>
+<ol type="1">
+<li><p><strong>Add the widget in <code>createGroups</code></strong> with a helper. From the precedent:</p>
+<pre class="java"><code>useBaseSpec = checkbox(engine, &quot;Use the FHIR &amp;core specification&quot;,
+    &quot;useBaseSpec: make the FHIR core package (hl7.fhir.r4.core or hl7.fhir.r5.core, from the package cache) available to snapshot generation and terminology. On by default&quot;,
+    feedback::update);</code></pre>
+<p>Conventions the existing dialogs follow (task 3.x notes of <code>fhir-emc-config-dialogs</code>): the tooltip is the property's documentation and starts with the key; the label has one <code>&amp;</code> mnemonic that is unique within the dialog (nothing checks this, it is a convention); the <code>onChange</code> callback is <code>feedback::update</code>, or a method that first enables or disables dependent controls (<code>packageChanged</code>).</p></li>
+<li><p><strong>Show and read it.</strong> Add one line to <code>show(settings)</code> and one argument to the <code>new ConformanceModelSettings(...)</code> call in <code>readSettings()</code>. The widget is never read in <code>storeProperties()</code> directly: <code>storeProperties()</code> is <code>super.storeProperties()</code>, then <code>readSettings().toProperties(properties)</code>, then <code>keepHidden(...)</code> for keys with no widget (<code>readOnLoad</code>, <code>storeOnDisposal</code> in the conformance dialog).</p></li>
+<li><p><strong>Dependent controls.</strong> Disable a field only when the driver ignores it in that state (<code>resolveDependencies</code> without any package source). Do not disable a field whose value can raise a warning the user must be able to clear (<code>fcc684e</code>).</p></li>
+<li><p><strong>Size.</strong> The dialog opens at <code>atLeast(super.getInitialSize(), 700, 680)</code> for the conformance dialog; <code>ScreenshotGenerator</code> asserts the size it opens at and fails with "the dialog now opens at ...; update the size here". Update the constant when the dialog grew, then regenerate.</p></li>
+<li><p><strong>Test.</strong> Widgets are found by the visible label (<code>text(s, "Package version:")</code>, <code>button(s, "Use the FHIR core specification")</code>; the <code>&amp;</code> is not part of the label). The precedent test shape (from <code>ConformanceDialogTest</code>):</p>
+<pre class="java"><code>assertTrue(button(s, &quot;Resolve dependencies of packages&quot;).getSelection());
+assertFalse(button(s, &quot;Use the FHIR core specification&quot;).getSelection());
+assertEquals(&quot;http://tx.example/r5&quot;, text(s, &quot;Terminology server:&quot;).getText());
+StringProperties out = pressOk(d);
+assertEquals(in.stringPropertyNames(), out.stringPropertyNames());</code></pre>
+<p>Keep the round-trip test strict: the stored keys must equal the input keys, so a field that stores an extra key fails it.</p></li>
+<li><p><strong>Docs and screenshots.</strong> Add the table row to the dialog's help page; run the <a href="../foundations/developer-guide.html#the-screenshot-generator">screenshot generator</a> and look at the new PNGs. If you added a context or page, <code>HelpContextTest</code> checks that the context id in the dialog (<code>HELP_CONTEXT</code>) exists in <code>doc/contexts.xml</code> with a description and a packaged topic.</p></li>
+</ol>
+<h2 id="5-support-a-new-fhir-version">5. Support a new FHIR version</h2>
+<p><strong>Status.</strong> The drivers support R4 and R5. No third version has been added, so this recipe is a survey of the places that name a version, taken from the code, plus the two precedents for adding a second version to a driver. It has not been executed. HAPI's structure jars for DSTU3, R4B or R6 are not in the deps bundle (<code>hapi-fhir-structures-r4</code> and <code>-r5</code> are; the <code>org.hl7.fhir.r4b</code> and <code>org.hl7.fhir.dstu3</code> jars are on its <code>Bundle-ClassPath</code>, but no package of them is exported). The archived design of the earlier, Ecore-based logical driver recorded that R6 would be added once HAPI ships stable R6 structures, by a <code>toR5</code>/<code>fromR5</code> branch using a <code>VersionConvertor_50_60</code> (Decision 4 of <code>openspec/changes/archive/2026-10-13-fhir-logical-model-multiversion/design.md</code>); that driver and its conversion layer no longer exist, see below.</p>
+<p><strong>Precedent.</strong></p>
+<ul>
+<li><code>6273447</code> rewrote the conformance driver on live HAPI objects for R4 and R5. Version-specific code is isolated in <code>SdAccess</code> (<code>R4SdAccess</code>, <code>R5SdAccess</code>) and in <code>instanceof</code> branches elsewhere.</li>
+<li>The logical-model driver (the <code>logical-definition-fold-in</code> change) is a specialisation of the conformance model and holds its objects natively in the configured version, so it has no version code of its own beyond two <code>instanceof</code> pairs. Before the fold-in it used R5 as an internal hub (<code>ccb9af2</code>: parse with the configured version, convert to R5, convert back when storing); that conversion layer, <code>toR5</code> and <code>fromR5</code>, is gone.</li>
+</ul>
+<h3 id="the-places-that-name-a-version">The places that name a version</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Where</th>
+<th>What is version-specific</th>
+<th>Behaviour for an unknown value</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir/.../FhirModel.java</code>, in <code>load()</code></td>
+<td><code>"R5".equalsIgnoreCase(fhirVersion) ? FhirContext.forR5() : FhirContext.forR4()</code></td>
+<td>silently R4</td>
+</tr>
+<tr class="even">
+<td><code>conformance/FhirConformanceModel.java</code>, <code>createContext()</code></td>
+<td><code>forR4Cached()</code> and <code>forR5Cached()</code></td>
+<td><code>EolModelLoadingException</code> wrapping <code>Unsupported fhirVersion 'X': expected R4 or R5</code></td>
+</tr>
+<tr class="odd">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.logical/.../FhirLogicalModelDriver.java</code></td>
+<td><code>setFhirVersion</code> only normalises the string (anything but <code>R5</code> becomes <code>R4</code>); the version's context and objects come from <code>FhirConformanceModel.createContext</code> and <code>SdAccess</code>; two <code>instanceof</code> pairs (StructureDefinition, ElementDefinition)</td>
+<td>silently R4</td>
+</tr>
+<tr class="even">
+<td><code>conformance/SdAccess.java</code>, <code>R4SdAccess.java</code>, <code>R5SdAccess.java</code></td>
+<td><code>forContext</code> and <code>forObject</code> pick the implementation by <code>FhirVersionEnum</code> or by package name</td>
+<td><code>IllegalArgumentException: Unsupported FHIR version X: expected R4 or R5</code> (<code>forContext</code>); null (<code>forObject</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>conformance/ConformanceEngine.java</code></td>
+<td><code>coreId()</code> and <code>coreVersion()</code> (<code>hl7.fhir.r5.core</code> 5.0.0, otherwise <code>hl7.fhir.r4.core</code> 4.0.1); the snapshot generation (<code>generateR5</code> for R5, HAPI's <code>generateSnapshot</code> otherwise); the FHIRPath context; many <code>instanceof</code> branches</td>
+<td>the engine treats a non-R5 context as R4</td>
+</tr>
+<tr class="even">
+<td><code>conformance/ConformanceElements.java</code>, <code>ConformanceLoader.java</code>, <code>FhirConformancePropertyGetter.java</code>, <code>ConformanceAuthoring.java</code>, <code>ConformanceEngineContributor.java</code>, <code>ConformanceOperationContributor.java</code>, <code>ConformanceValidationContributor.java</code></td>
+<td>`instanceof org.hl7.fhir.r4.model.X</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>dt/DialogSupport.java</code> (<code>FHIR_VERSIONS</code>), <code>dt/settings/SettingsSupport.java</code> (<code>isR5</code>, <code>isSupportedVersion</code>), the three <code>*Settings.validate()</code> methods, the three dialogs' tooltips, the three help pages</td>
+<td>the list of versions in the combo, the validation message, the text</td>
+<td>the settings classes warn or error as the driver behaves</td>
+</tr>
+<tr class="even">
+<td><code>bundles/org.eclipse.epsilon.emc.fhir.deps/pom.xml</code>, <code>META-INF/MANIFEST.MF</code></td>
+<td>the structures jar, its <code>Bundle-ClassPath</code> entry, <code>Export-Package</code> for <code>org.hl7.fhir.&lt;version&gt;.model</code></td>
+<td>a missing jar or export fails at run time</td>
+</tr>
+<tr class="odd">
+<td><code>ci/fhir-packages.txt</code></td>
+<td>the core package for <code>useBaseSpec</code> (<code>hl7.fhir.r5.core#5.0.0</code> is there with the comment "R5 base specification")</td>
+<td>the tests cannot find the package</td>
+</tr>
+</tbody>
+</table>
+<p>(Counts from <code>grep</code> over the three driver <code>src/</code> trees: the lines that name an R4 or R5 class, <code>FhirVersionEnum</code> or <code>forR4</code>/<code>forR5</code> are 30 in <code>ConformanceEngine.java</code>, 13 in <code>FhirConformanceModel.java</code>, 12 in <code>ConformanceLoader.java</code>, 11 in <code>ConformanceElements.java</code>, 10 in each of <code>R4SdAccess</code> and <code>R5SdAccess</code>, 2 in <code>FhirLogicalModelDriver.java</code>, and fewer in the rest.)</p>
+<h3 id="steps-4">Steps</h3>
+<ol type="1">
+<li><strong>Check that HAPI supports it</strong>: that a structures jar exists for the version and that <code>FhirContext</code> has a factory for it. Add the jar to the <code>maven-dependency-plugin</code> list in the deps <code>pom.xml</code>, <code>lib/&lt;name&gt;.jar</code> to <code>Bundle-ClassPath</code>, and the model package to <code>Export-Package</code> (<a href="../foundations/developer-guide.html#7-packaging-pitfalls-and-where-the-repository-records-them">pitfall</a>: a jar missing from <code>Bundle-ClassPath</code> fails only in Equinox).</li>
+<li><strong>Decide the strategy per driver.</strong>
+<ul>
+<li><em>Conformance and logical:</em> add a <code>SdAccess</code> implementation and one branch per <code>instanceof</code> pair in the table, in the conformance bundle and in <code>FhirLogicalModelDriver</code> and <code>LogicalModelAuthoring</code> (the logical driver inherits the version handling of the conformance model). There is no shared interface across HAPI versions, which is why the pairs exist.</li>
+<li><em>Core <code>FhirModel</code>:</em> add the context. Resource access is generic over HAPI's <code>IBaseResource</code> interfaces, so the type resolver is not version-specific by its imports; run <code>FhirTypeResolverTest</code> and <code>FhirModelTest</code> for the new version before claiming support.</li>
+</ul></li>
+<li><strong>Replace the silent fallback.</strong> <code>FhirModel</code> and the logical driver treat any other string as R4. Make the new set of versions explicit and fail loudly as <code>FhirConformanceModel.createContext()</code> does; update the settings classes to match, since <code>FhirModelSettings</code> and <code>LogicalModelSettings</code> currently warn "the driver uses R4" for an unknown value.</li>
+<li><strong>Dialogs.</strong> Add the version to <code>DialogSupport.FHIR_VERSIONS</code>, update <code>SettingsSupport.isSupportedVersion</code> and the messages, the three tooltips and the help pages (<a href="#4-add-a-dialog-field">recipe 4</a>).</li>
+<li><strong>Packages.</strong> Add the core package to <code>ci/fhir-packages.txt</code> and extend <code>ConformanceEngine.coreId()</code> and <code>coreVersion()</code>.</li>
+<li><strong>Tests.</strong> Mirror what R4 and R5 have: the conformance tests loop over <code>VERSIONS</code> (<code>ConformanceValidationTest</code>), and the logical tests (<code>LogicalModelAuthoringTest</code>, <code>LogicalModelEditingTest</code>, <code>LogicalModelStoreTest</code>) loop over <code>VERSIONS</code> and fail if <code>fhirVersion=R4</code> stops giving R4 objects. A test inside Equinox is needed too.</li>
+<li><strong>Specify.</strong> An OpenSpec change with a delta for every capability that says "R4 or R5" (<code>conformance-model-core</code>, <code>logical-model-core</code>, <code>fhir-emc-core</code> and the dialog spec).</li>
+</ol>
+<h2 id="open-questions">Open questions</h2>
+<ul>
+<li>Recipe 5 has not been executed for any version. The table is from <code>grep</code> and reading; whether a third version works with HAPI 8.0.0 and the HL7 libraries 6.4.0 was not tested, and no change in the repository plans one.</li>
+<li>Whether <code>FhirModel</code>'s generic resource access is free of version-specific assumptions for a new version was not verified beyond the imports.</li>
+<li><code>ConformanceValidationContributor</code> is not named in <code>OperationContributorInstallTest</code>; whether that omission is intended is not recorded.</li>
+<li>The validation-contributor precedent commit <code>f29ae6b</code> also added an optional <code>Require-Bundle</code> on the EVL engine; the commit and task 4.3 say it is for the tests, but no file states why it is optional and not required.</li>
+</ul>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href="../foundations/developer-guide.html">Developer guide</a>: commands, tests, packaging pitfalls, OpenSpec workflow</li>
+<li><a href="../views/logical-view.html">Logical view</a>: bundles, contributors, registration</li>
+<li><a href="../views/process-view.html">Process view</a>: the engine, the chain, snapshots, validation</li>
+<li><a href="../philosophy/design-principles.html">Design principles</a></li>
+<li><code>openspec/changes/conformance-on-hapi/tasks.md</code>, <code>openspec/changes/fhir-emc-config-dialogs/tasks.md</code>, <code>openspec/changes/archive/2026-10-13-fhir-logical-model-multiversion/design.md</code></li>
+</ul>
+<p class="generated">Generated from <code>docs/foundations/extending.md</code>. Do not edit this file; edit the Markdown source and run <code>docs/tools/build-eclipse-help.py</code>.</p>
+</body>
+</html>

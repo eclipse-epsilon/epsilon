@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- F1 help of the model configuration dialogs in org.eclipse.epsilon.emc.fhir.dt. The dialogs name these contexts
+     by the full id, <plugin id>.<context id>: org.eclipse.epsilon.emc.fhir.doc.fhir_dialog and so on. -->
+<contexts>
+   <context id="fhir_dialog" title="FHIR model configuration">
+      <description>Reads FHIR resources from a directory of files or from a FHIR server.</description>
+      <topic href="html/dialog-fhir.html" label="Configuring a FHIR model"/>
+   </context>
+   <context id="conformance_dialog" title="FHIR conformance model configuration">
+      <description>Loads conformance resources (StructureDefinition, ValueSet, ...) from a directory, a package file or the FHIR package cache.</description>
+      <topic href="html/dialog-conformance.html" label="Configuring a FHIR conformance model"/>
+   </context>
+   <context id="logical_dialog" title="FHIR logical model configuration">
+      <description>Reads FHIR logical models from a directory of StructureDefinition files.</description>
+      <topic href="html/dialog-logical.html" label="Configuring a FHIR logical model"/>
+   </context>
+</contexts>
